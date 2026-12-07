@@ -387,43 +387,38 @@ async function withSession(
       }),
       name,
     },
-    modules: [
-      ...Object.entries(options.hooks ?? {}).map(([slug, hook]) => ({
-        loadNamespace: async () => ({ default: hook }),
-        logicalPath: `hooks/${slug}.ts`,
-      })),
-      ...options.tools.map((tool) => ({
-        loadNamespace: async () => ({
-          default: tool.workflow
-            ? defineWorkflowTool({
-                description: `Run ${tool.name}.`,
-                execute: tool.workflow as WorkflowExecuteToolDefinition["execute"],
-                inputSchema: {},
-              })
-            : defineTool({
-                approval:
-                  tool.approval === true
-                    ? {
-                        request: always(),
-                        ...(tool.allowOtherResponders && {
-                          response: () => ({ status: "allowed" as const }),
-                        }),
-                        ...(tool.response !== undefined && { response: tool.response }),
-                      }
-                    : undefined,
-                description: `Run ${tool.name}.`,
-                execute: async (input, ctx) => {
-                  ran.push(tool.name);
-                  return tool.execute === undefined
-                    ? { ran: tool.name }
-                    : await tool.execute(input, ctx);
-                },
-                inputSchema: tool.inputSchema ?? z.object({}).passthrough(),
-              }),
-        }),
-        logicalPath: `tools/${tool.name}.ts`,
-      })),
-    ],
+    ...(options.hooks !== undefined && { hooks: options.hooks }),
+    tools: Object.fromEntries(
+      options.tools.map((tool) => [
+        tool.name,
+        tool.workflow
+          ? defineWorkflowTool({
+              description: `Run ${tool.name}.`,
+              execute: tool.workflow as WorkflowExecuteToolDefinition["execute"],
+              inputSchema: {},
+            })
+          : defineTool({
+              approval:
+                tool.approval === true
+                  ? {
+                      request: always(),
+                      ...(tool.allowOtherResponders && {
+                        response: () => ({ status: "allowed" as const }),
+                      }),
+                      ...(tool.response !== undefined && { response: tool.response }),
+                    }
+                  : undefined,
+              description: `Run ${tool.name}.`,
+              execute: async (input, ctx) => {
+                ran.push(tool.name);
+                return tool.execute === undefined
+                  ? { ran: tool.name }
+                  : await tool.execute(input, ctx);
+              },
+              inputSchema: tool.inputSchema ?? z.object({}).passthrough(),
+            }),
+      ]),
+    ),
   });
   const continuationToken = `http:${name}`;
   const events: SessionStreamEvent[] = [];
@@ -2659,6 +2654,143 @@ describe("deliveries a child session reads", () => {
       })),
     );
     expect(ofType(childEvents, "delivery.admitted")).toHaveLength(2);
+  });
+
+  it("relays a resumed task's prompt on the call that resumed it", async () => {
+    let childLimited = false;
+    const { events } = await withSession(
+      "edge-child-resumed-budget",
+      {
+        message: "Ask the child.",
+        sessionUsage: () => childLimited,
+        model: scriptedModel((_prompt, raw) => {
+          const prompt = JSON.stringify(raw);
+          const called = (callId: string) => prompt.includes(`"toolCallId":"${callId}"`);
+          const first = raw.find((message) => message.role === "user");
+          if (JSON.stringify(first?.content).includes("CHILD:")) {
+            childLimited = false;
+            return "Child done.";
+          }
+          if (!prompt.includes("Ask again.")) {
+            if (!called("call_one"))
+              return [
+                { input: { message: "CHILD: first" }, toolName: "agent", toolCallId: "call_one" },
+              ];
+            if (!called("call_wait_one"))
+              return [{ input: {}, toolName: "eve__task_wait", toolCallId: "call_wait_one" }];
+            return "Asked once.";
+          }
+          const taskId = /Started task ([\w-]+)/u.exec(prompt)?.[1];
+          if (!called("call_two")) {
+            childLimited = true;
+            return [
+              {
+                input: { message: "CHILD: second", taskId },
+                toolName: "agent",
+                toolCallId: "call_two",
+              },
+              { input: {}, toolName: "eve__task_wait", toolCallId: "call_wait_two" },
+            ];
+          }
+          return "Asked twice.";
+        }),
+        tools: [],
+      },
+      async (session) => {
+        await session.next("first turn");
+        await session.send("Ask again.");
+        const asked = await session.until(
+          "the child's budget prompt",
+          (event) =>
+            (event.type === "interaction.opened" && event.data.request.kind === "budget") ||
+            event.type === "session.ended",
+        );
+        expect(ofType(asked, "session.ended").map((event) => event.data)).toEqual([]);
+        const [prompt] = ofType(asked, "interaction.opened");
+        await session.answer(prompt!.data.interactionId, "approve");
+        await session.until(
+          "second turn",
+          (event) => event.type === "turn.settled" && event.data.turnId === "turn_1",
+        );
+      },
+    );
+
+    const [relayed] = ofType(events, "interaction.opened");
+    expect(relayed?.data).toMatchObject({
+      request: { kind: "budget" },
+      subject: { callId: "call_two" },
+    });
+    expect(turnOutcomes(events)).toEqual(["turn_0:completed", "turn_1:completed"]);
+  });
+
+  it("keeps a running task's prompt on its first call when the same person steers it", async () => {
+    let childLimited = false;
+    const childHeld = gate();
+    const { events } = await withSession(
+      "edge-child-running-steered-budget",
+      {
+        message: "Ask the child.",
+        sessionUsage: () => childLimited,
+        model: scriptedModel((_prompt, raw) => {
+          const prompt = JSON.stringify(raw);
+          const called = (callId: string) => prompt.includes(`"toolCallId":"${callId}"`);
+          const first = raw.find((message) => message.role === "user");
+          if (JSON.stringify(first?.content).includes("CHILD:")) {
+            if (!prompt.includes("CHILD: second"))
+              return heldReply(" one.", childHeld.wait, "Child");
+            childLimited = false;
+            return "Child two.";
+          }
+          if (!prompt.includes("Ask again.")) {
+            if (!called("call_one"))
+              return [
+                { input: { message: "CHILD: first" }, toolName: "agent", toolCallId: "call_one" },
+              ];
+            return "Asked once.";
+          }
+          const taskId = /Started task ([\w-]+)/u.exec(prompt)?.[1];
+          if (!called("call_two")) {
+            childLimited = true;
+            return [
+              {
+                input: { message: "CHILD: second", taskId },
+                toolName: "agent",
+                toolCallId: "call_two",
+              },
+              { input: {}, toolName: "eve__task_wait", toolCallId: "call_wait_two" },
+            ];
+          }
+          return "Asked twice.";
+        }),
+        tools: [],
+      },
+      async (session) => {
+        await session.until("the child opens", (event) => event.type === "child.opened");
+        await session.send("Ask again.");
+        await session.until(
+          "the second message reaches the running child",
+          (event) => event.type === "child.sent" && event.data.callId === "call_two",
+        );
+        childHeld.open();
+        const asked = await session.until(
+          "the child's budget prompt",
+          (event) =>
+            (event.type === "interaction.opened" && event.data.request.kind === "budget") ||
+            event.type === "session.ended",
+        );
+        expect(ofType(asked, "session.ended").map((event) => event.data)).toEqual([]);
+        const [prompt] = ofType(asked, "interaction.opened");
+        await session.answer(prompt!.data.interactionId, "approve");
+        await session.until("the turn settles", (event) => event.type === "turn.settled");
+      },
+    );
+
+    const [relayed] = ofType(events, "interaction.opened");
+    expect(relayed?.data).toMatchObject({
+      request: { kind: "budget" },
+      subject: { callId: "call_one" },
+    });
+    expect(turnOutcomes(events)).toEqual(["turn_0:completed"]);
   });
 
   it("replies to the latest forwarded caller when a cancel leaves its queued message unread", async () => {

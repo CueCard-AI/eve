@@ -23,7 +23,6 @@ import { dispatchInProcessWebhook } from "#execution/in-process/workflow-shim.js
 import { DEVELOPMENT_WORKFLOW_SECRET_ENV } from "#internal/application/dev-transport.js";
 import { handleDevelopmentModelCredentialRequest } from "#internal/model-auth/development-broker-server.js";
 import { stampDevelopmentClientAddress } from "#internal/nitro/dev-client-address.js";
-import { createDevelopmentNitroArtifactsConfig } from "#internal/nitro/host/artifacts-config.js";
 import { createHostRouteTable } from "#internal/nitro/host/host-routes.js";
 import {
   dispatchChannelRequest,
@@ -233,22 +232,21 @@ export async function startInProcessHttpServer(
 
     const resolveAppRoot = (): string => {
       const compiled = getAgent().compiled;
-      return (
-        options.appRoot ??
-        (compiled?.compiledArtifactsSource.kind === "disk" ||
-        compiled?.compiledArtifactsSource.kind === "memory"
-          ? (compiled.compiledArtifactsSource.sandboxAppRoot ??
-            compiled.compiledArtifactsSource.appRoot)
-          : process.cwd())
-      );
+      if (options.appRoot !== undefined) return options.appRoot;
+      if (compiled?.agentGraph !== undefined) return compiled.agentGraph.appRoot;
+      const source = compiled?.compiledArtifactsSource;
+      return source?.kind === "disk" || source?.kind === "memory"
+        ? (source.sandboxAppRoot ?? source.appRoot)
+        : process.cwd();
     };
 
     const resolveArtifactsConfig = (): DevelopmentNitroArtifactsConfig => ({
-      ...createDevelopmentNitroArtifactsConfig({ appRoot: resolveAppRoot() }),
+      appRoot: resolveAppRoot(),
       inProcess: {
         getAgent,
         runtime: runtime!,
       },
+      kind: "development",
     });
 
     let mountedState: MountedRouterState | undefined;
@@ -259,11 +257,12 @@ export async function startInProcessHttpServer(
       if (compiled === undefined) {
         throw new Error("In-process HTTP server requires a compiled agent bundle.");
       }
+      const source = compiled.compiledArtifactsSource;
       const manifest =
-        compiled.compiledArtifactsSource.kind === "memory"
-          ? compiled.compiledArtifactsSource.manifest
+        source.kind === "memory"
+          ? source.manifest
           : await loadCompiledManifest({
-              compiledArtifactsSource: compiled.compiledArtifactsSource,
+              compiledArtifactsSource: source,
             });
       const artifactsConfig = resolveArtifactsConfig();
       const routeTable = createHostRouteTable({
