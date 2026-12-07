@@ -4,6 +4,8 @@ A customer support agent built with [eve](https://eve.dev). It runs out of the b
 
 ![Fieldmade support threads in iMessage: a proactive delivery update, a policy-gated return with a prepaid label, and a human specialist taking over a damaged-item ticket](.github/imessage.png)
 
+[Watch the demo video](.github/demo.mp4)
+
 ## Getting started
 
 ### 1. Install, add a channel, and deploy
@@ -96,7 +98,7 @@ This template ships with a simple mock commerce system and helpdesk/CRM backed b
 - **Store policy:** Update the cancel and return eligibility rules in `agent/lib/policy.ts` (supports sync or `async` checks).
 - **Demo UI & backing store:** Delete `agent/channels/home.ts` and `agent/lib/dashboard.ts` to remove `/dashboard`, and delete `agent/lib/demo-store.ts` once your adapters point at real backends.
 
-In production, `/dashboard` and `/dashboard/*` require `DASHBOARD_SECRET` (HTTP Basic Auth password, `Authorization: Bearer`, or `x-dashboard-secret`) and `POST /eve/v1/orders/events` requires `ORDER_WEBHOOK_SECRET` (`x-order-webhook-secret` or `Authorization: Bearer`); both fail closed outside `eve dev`.
+In production, `/dashboard` and `/dashboard/*` require `DASHBOARD_SECRET` (HTTP Basic Auth password, `Authorization: Bearer`, or `x-dashboard-secret`) and `POST /eve/v1/orders/events` requires `ORDER_WEBHOOK_SECRET` (`x-order-webhook-secret` or `Authorization: Bearer`); both fail closed outside `eve dev`. Dashboard updates also accept only same-origin JSON requests, so a page on another site can't use a signed-in operator's browser to change or reset the store.
 
 ## Functionality out of the box
 
