@@ -14,7 +14,10 @@ import {
   WorkflowRunNotFoundError,
 } from "#compiled/@workflow/errors/index.js";
 import type { ChannelAdapter } from "#channel/adapter.js";
-import { ChannelRequestIdKey, SessionTitleKey } from "#context/keys.js";
+import { ContextContainer, contextStorage } from "#context/container.js";
+import { ChannelRequestIdKey, SessionIdKey, SessionTitleKey } from "#context/keys.js";
+import { enterSessionProjectionAt, recordPublishedLine } from "#harness/session-machine/current.js";
+import { initialSessionProjection } from "#protocol/session-projection.js";
 import { resolveInstalledPackageInfo } from "#internal/application/package.js";
 import {
   createWorkflowRuntime,
@@ -1600,6 +1603,43 @@ describe("dispatchWorkflowSessionCommand#emit-data", () => {
     });
 
     expect(result).toEqual({ status: "no_active_session" });
+    expect(resumeHookMock).not.toHaveBeenCalled();
+    expect(getRunMock).not.toHaveBeenCalled();
+  });
+
+  it("returns no_active_session without writing when invoked from an ended session's ambient context before stream close", async () => {
+    const getInfoMock = vi.fn().mockResolvedValue({ done: false, tailIndex: 2 });
+    getWorldMock.mockResolvedValue({
+      ...world,
+      streams: { getInfo: getInfoMock },
+    });
+
+    const ctx = new ContextContainer();
+    ctx.set(SessionIdKey, "wrun_session-ending");
+    enterSessionProjectionAt(ctx, initialSessionProjection());
+    recordPublishedLine(
+      ctx,
+      {
+        at: "2026-12-08T00:00:00.000Z",
+        facts: [{ type: "session.ended", data: { outcome: "failed" } }],
+      },
+      1,
+      [{ type: "session.ended", data: { outcome: "failed" } }],
+    );
+
+    const result = await contextStorage.run(ctx, () =>
+      dispatchWorkflowSessionCommand({
+        sessionId: "wrun_session-ending",
+        command: {
+          kind: "emit-data",
+          dataKind: "session-title",
+          value: { title: "After session.ended" },
+        },
+      }),
+    );
+
+    expect(result).toEqual({ status: "no_active_session" });
+    expect(getInfoMock).not.toHaveBeenCalled();
     expect(resumeHookMock).not.toHaveBeenCalled();
     expect(getRunMock).not.toHaveBeenCalled();
   });

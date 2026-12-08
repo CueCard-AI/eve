@@ -82,7 +82,10 @@ import {
   endStrandedSession,
   resolveStrandedSessionId,
 } from "#execution/session-inbox/end-stranded-session.js";
+import { contextStorage } from "#context/container.js";
+import { SessionIdKey } from "#context/keys.js";
 import { waitForSessionHooksRelease } from "#execution/session-inbox/hook-release.js";
+import { projectionFor } from "#harness/session-machine/current.js";
 import { buildOutOfBandDataLineBytes } from "#harness/session-machine/data.js";
 import {
   AcceptedSessionIdentityError,
@@ -460,6 +463,15 @@ function isInactiveStreamWriteError(error: unknown): boolean {
   return false;
 }
 
+function isAmbientSessionEnded(sessionId: string): boolean {
+  const active = contextStorage.getStore();
+  return (
+    active !== undefined &&
+    active.get(SessionIdKey) === sessionId &&
+    projectionFor(active, undefined).view.session.status === "ended"
+  );
+}
+
 async function emitWorkflowDataDirect(
   token: string | SessionInboxAddress,
   command: EmitDataCommand,
@@ -482,6 +494,7 @@ async function emitWorkflowDataDirect(
     if (typeof token === "string") return undefined;
     sessionId = token.sessionId;
   }
+  if (isAmbientSessionEnded(sessionId)) return inactiveCommandResult(command);
 
   try {
     const world = await getWorld();
