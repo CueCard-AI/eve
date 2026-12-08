@@ -8,6 +8,8 @@ import {
   settleFailedCall,
 } from "./call-executor.js";
 import type { HarnessToolDefinition } from "#harness/execute-tool.js";
+import { MAX_NOTED_CALLS, truncateNotedInput } from "#harness/interrupted-attempt.js";
+import { createFrameworkUserMessage, type HarnessModelMessage } from "#harness/messages.js";
 import {
   findSessionStreamWriteError,
   type SessionStreamWriteError,
@@ -47,6 +49,62 @@ export interface SettledEagerCall {
 
 export interface SettledEagerWork {
   readonly calls: readonly SettledEagerCall[];
+  readonly hasSignIn: boolean;
+}
+
+const MAX_NOTED_OUTPUT_LENGTH = 2_000;
+
+function formatSettledOutput(outcome: CallOutcome): string {
+  const part = outcome.settled.at(-1)?.part;
+  if (part === undefined) return "completed";
+  const { output } = part;
+  let text: string;
+  switch (output.type) {
+    case "text":
+      text = output.value;
+      break;
+    case "error-text":
+      text = `error: ${output.value}`;
+      break;
+    case "json":
+      text = JSON.stringify(output.value);
+      break;
+    case "error-json":
+      text = `error: ${JSON.stringify(output.value)}`;
+      break;
+    case "content":
+      text = output.value
+        .map((item) => (item.type === "text" ? item.text : `[${item.type}]`))
+        .join(" ");
+      break;
+    default:
+      text = JSON.stringify(output);
+  }
+  return text.length <= MAX_NOTED_OUTPUT_LENGTH
+    ? text
+    : `${text.slice(0, MAX_NOTED_OUTPUT_LENGTH)}… (truncated)`;
+}
+
+export function eagerInterruptedAttemptNote(
+  calls: readonly SettledEagerCall[],
+): HarnessModelMessage | undefined {
+  if (calls.length === 0) return undefined;
+  const lines = calls.slice(0, MAX_NOTED_CALLS).map(({ call, outcome }) => {
+    const input =
+      call.input === undefined ? "" : ` ${truncateNotedInput(JSON.stringify(call.input))}`;
+    return `- ${call.toolName}${input}: ${formatSettledOutput(outcome)}`;
+  });
+  if (calls.length > MAX_NOTED_CALLS) {
+    lines.push(`- ${calls.length - MAX_NOTED_CALLS} more calls.`);
+  }
+  return createFrameworkUserMessage(
+    "execution.retry",
+    [
+      "The previous model response stream was interrupted after these tool calls had already started and finished executing:",
+      ...lines,
+      "Do not repeat calls whose side effects already took effect; continue from these results.",
+    ].join("\n"),
+  );
 }
 
 export interface EagerInlineCalls {
@@ -213,12 +271,13 @@ export function createEagerInlineCalls(input: {
       const remaining = [...entries.values()];
       entries.clear();
       if (remaining.length === 0) {
-        return { calls: [] };
+        return { calls: [], hasSignIn: false };
       }
       const settled = await Promise.allSettled(remaining.map((entry) => entry.promise));
       const promoted = collectPromoted(settled);
       if (promoted.length > 0) await cancelPromotedTasks(promoted);
       const calls: SettledEagerCall[] = [];
+      let hasSignIn = false;
       for (let i = 0; i < remaining.length; i++) {
         const entry = remaining[i]!;
         const result = settled[i]!;
@@ -255,10 +314,11 @@ export function createEagerInlineCalls(input: {
             });
             continue;
           }
+          if (resolution.outcome.signIn !== undefined) hasSignIn = true;
           calls.push({ call: entry.call, outcome: resolution.outcome });
         }
       }
-      return { calls };
+      return { calls, hasSignIn };
     },
 
     async abort(reason) {

@@ -1515,15 +1515,17 @@ describe("models that fail", () => {
     expect(calls.map((part) => part.callId)).toEqual(["call_second"]);
   });
 
-  it("carries completed eager calls from a dropped response into the retry when experimental.eagerToolExecution is enabled", async () => {
+  it("notes completed eager calls from a dropped response on retry when experimental.eagerToolExecution is enabled", async () => {
     let attempts = 0;
     const { events, ran } = await withSession(
       "edge-dropped-response-eager",
       {
         eagerToolExecution: true,
         message: "Look up the weather.",
-        model: scriptedModel(({ results }) => {
-          if (results.length > 0) return "It's sunny.";
+        model: scriptedModel(({ said }) => {
+          if (said("already started and finished executing") && said("weather")) {
+            return "It's sunny.";
+          }
           attempts += 1;
           return attempts === 1
             ? failingAfterCalls([{ toolName: "weather", toolCallId: "call_first" }])

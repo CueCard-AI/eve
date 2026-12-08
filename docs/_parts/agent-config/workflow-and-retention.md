@@ -142,7 +142,7 @@ export default defineAgent({
 
 Tools that require human approval, are denied by policy, declare `endsTurn`, or run as workflow tools continue waiting for stream completion. Inline tools that can promote to background tasks (such as `bash`) also run eagerly; if one promotes, it hands off after stream completion or is cancelled if the stream fails or ends early. This option is experimental and may change or disappear in any release.
 
-Because eager calls start before the provider sends a finish reason, auto-approved inline tools emitted before a response ends early (`length`, `content-filter`, or a mid-stream error) may already have run. On a mid-stream failure before any eager call has started, eve retries normally. Once an eager call has started, eve settles in-flight calls, cancels any tasks they promoted, and suppresses automatic retries so completed side effects are not repeated.
+Because eager calls start before the provider sends a finish reason, auto-approved inline tools emitted before a response ends early (`length`, `content-filter`, or a mid-stream error) may already have run. On a mid-stream failure before any eager call starts, eve retries normally. Once an eager call has started, eve settles in-flight calls (cancelling any tasks they promoted), records the executed calls and their results in a plain-text retry note on session history so retries and follow-up turns do not repeat completed side effects, and only suppresses automatic retries if settlement itself fails or an eager call triggered an authorization pause.
 
 ## Other defineAgent fields
 

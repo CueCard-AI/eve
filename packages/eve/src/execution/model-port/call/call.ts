@@ -111,6 +111,7 @@ import {
 } from "#execution/tool-port/call-executor.js";
 import {
   createEagerInlineCalls,
+  eagerInterruptedAttemptNote,
   type EagerInlineCalls,
 } from "#execution/tool-port/eager-inline-calls.js";
 import { extractGatewayCostUsd } from "./usage.js";
@@ -730,15 +731,31 @@ export class ModelCaller {
         await abandonEager(error);
         throw error;
       }
-      this.retryBlocked = true;
-      log.warn("suppressing model retry after eager tool execution started", {
-        sessionId: store.session().sessionId,
-        turnId: store.position().turnId,
-      });
       try {
-        await eager.settleStarted(store.publish);
+        const settled = await eager.settleStarted(store.publish);
         attemptAbandoned = true;
+        if (settled.hasSignIn) {
+          this.retryBlocked = true;
+          log.warn("suppressing model retry after eager authorization signal", {
+            sessionId: store.session().sessionId,
+            turnId: store.position().turnId,
+          });
+        }
+        const note = eagerInterruptedAttemptNote(settled.calls);
+        if (note !== undefined) {
+          const nextHistory = [...this.request.history, note];
+          this.prompt.messages = nextHistory;
+          this.projectedMessages = projectPrompt(this.prompt);
+          this.request = { ...this.request, history: nextHistory };
+          this.runtime.ctx.set(HistoryStateKey, this.request.historyState);
+          this.store.setSession(changeHistory(this.store.session(), { extend: nextHistory }));
+        }
       } catch (settleError) {
+        this.retryBlocked = true;
+        log.warn("suppressing model retry after eager settlement failure", {
+          sessionId: store.session().sessionId,
+          turnId: store.position().turnId,
+        });
         await abandonEager(settleError);
         throwIfTurnAborted(runtime.config.abortSignal);
       }

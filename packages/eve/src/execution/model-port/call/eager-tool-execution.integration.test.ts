@@ -514,10 +514,9 @@ describe("eager inline tool execution (real AI SDK)", () => {
     expect(step.settledTurn).toEqual({ output: "Recovered cleanly." });
   });
 
-  it("waits out in-flight calls on mid-stream error, suppresses automatic retry, and does not synthesize history", async () => {
+  it("waits out in-flight calls on mid-stream error, appends an execution.retry note, and retries without re-running them", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.spyOn(console, "error").mockImplementation(() => {});
 
     const stream = controlledStream();
     const firstStarted = deferred();
@@ -543,7 +542,7 @@ describe("eager inline tool execution (real AI SDK)", () => {
     const doStream = vi
       .fn<MockLanguageModelV3["doStream"]>()
       .mockResolvedValueOnce(stream.result)
-      .mockResolvedValueOnce(replyStream("Should never retry."));
+      .mockResolvedValueOnce(replyStream("Both already posted."));
 
     const runStep = createTestKernel({
       eagerToolExecution: true,
@@ -572,7 +571,7 @@ describe("eager inline tool execution (real AI SDK)", () => {
       ]),
     });
 
-    const stepPromise = runStep(session("eager-fail-closed"), { message: "Post two updates." });
+    const stepPromise = runStep(session("eager-note-retry"), { message: "Post two updates." });
 
     stream.enqueue({ type: "stream-start", warnings: [] });
     stream.enqueue({
@@ -597,13 +596,23 @@ describe("eager inline tool execution (real AI SDK)", () => {
     releaseFirst.resolve();
 
     const step = await stepPromise;
-    expect(doStream).toHaveBeenCalledTimes(1);
+    expect(doStream).toHaveBeenCalledTimes(2);
     expect(postMessage).toHaveBeenCalledTimes(2);
-    expect(step.next).toBeNull();
-    expect(step.settledTurn?.isError).toBe(true);
-    expect(step.session.history.filter((m) => m.role === "assistant" || m.role === "tool")).toEqual(
-      [],
-    );
+    expect(step.settledTurn).toEqual({ output: "Both already posted." });
+
+    const retryPrompt = JSON.stringify(doStream.mock.calls[1]?.[0]?.prompt ?? []);
+    expect(retryPrompt).toContain("post_message");
+    expect(retryPrompt).toContain('\\"posted\\":\\"first\\"');
+    expect(retryPrompt).toContain('\\"posted\\":\\"second\\"');
+    expect(
+      step.session.history.some(
+        (message) =>
+          message.role === "user" &&
+          message.kind === "execution.retry" &&
+          typeof message.content === "string" &&
+          message.content.includes("post_message"),
+      ),
+    ).toBe(true);
     expect(
       events
         .filter((event) => event.type === "call.settled")
@@ -917,10 +926,9 @@ describe("eager inline tool execution (real AI SDK)", () => {
     expect(slowAborted).toBe(true);
   });
 
-  it("cancels an eagerly promoted task on mid-stream error and suppresses automatic retry", async () => {
+  it("cancels an eagerly promoted task on mid-stream error, notes the cancellation, and retries", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.spyOn(console, "error").mockImplementation(() => {});
 
     const stream = controlledStream();
     const promotedReady = deferred();
@@ -930,7 +938,7 @@ describe("eager inline tool execution (real AI SDK)", () => {
     const doStream = vi
       .fn<MockLanguageModelV3["doStream"]>()
       .mockResolvedValueOnce(stream.result)
-      .mockResolvedValueOnce(replyStream("Should never retry."));
+      .mockResolvedValueOnce(replyStream("Task was cancelled; continuing."));
 
     const runStep = createTestKernel({
       eagerToolExecution: true,
@@ -978,8 +986,13 @@ describe("eager inline tool execution (real AI SDK)", () => {
     expect(sawPromotable).toBe(true);
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(step.next).toBeNull();
-    expect(step.settledTurn?.isError).toBe(true);
-    expect(doStream).toHaveBeenCalledTimes(1);
+    expect(step.settledTurn).toEqual({ output: "Task was cancelled; continuing." });
+    expect(doStream).toHaveBeenCalledTimes(2);
+    const retryPrompt = JSON.stringify(doStream.mock.calls[1]?.[0]?.prompt ?? []);
+    expect(retryPrompt).toContain("dynamic_job");
+    expect(retryPrompt).toContain(
+      "The background task was cancelled because the model response ended early.",
+    );
   });
 
   it("hands off a promotesToTask tool that promotes eagerly during normal stream completion", async () => {
