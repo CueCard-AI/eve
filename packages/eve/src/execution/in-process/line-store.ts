@@ -1,8 +1,32 @@
 import type { SessionLineStore } from "#execution/session-line-store.js";
+import { isStoredLine } from "#protocol/session-events/envelope.js";
+
+const lineDecoder = new TextDecoder();
+
+function endsSession(chunk: Uint8Array): boolean {
+  const text = lineDecoder.decode(chunk);
+  if (!text.includes('"session.ended"')) return false;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return (
+      isStoredLine(parsed) &&
+      "facts" in parsed &&
+      parsed.facts.some(
+        (fact) =>
+          fact !== null &&
+          typeof fact === "object" &&
+          (fact as { readonly type?: unknown }).type === "session.ended",
+      )
+    );
+  } catch {
+    return false;
+  }
+}
 
 interface MemoryStream {
   readonly chunks: Uint8Array[];
   closed: boolean;
+  ended: boolean;
   expired: boolean;
   readonly waiters: Set<() => void>;
 }
@@ -38,6 +62,7 @@ export function createMemoryLineStore(): MemoryLineStore {
       if (stream === undefined) return;
       stream.chunks.length = 0;
       stream.closed = true;
+      stream.ended = true;
       stream.expired = true;
       wake(stream);
     },
@@ -49,7 +74,7 @@ export function createMemoryLineStore(): MemoryLineStore {
     },
     append(sessionId, chunk) {
       const stream = streams.get(sessionId);
-      if (stream === undefined || stream.closed || stream.expired) return false;
+      if (stream === undefined || stream.closed || stream.ended || stream.expired) return false;
       stream.chunks.push(chunk.slice());
       wake(stream);
       return true;
@@ -59,17 +84,20 @@ export function createMemoryLineStore(): MemoryLineStore {
       const stream: MemoryStream = {
         chunks: [],
         closed: false,
+        ended: false,
         expired: false,
         waiters: new Set(),
       };
       streams.set(sessionId, stream);
       return new WritableStream<Uint8Array>({
         write(chunk) {
+          if (!stream.ended && endsSession(chunk)) stream.ended = true;
           stream.chunks.push(chunk.slice());
           wake(stream);
         },
         close() {
           stream.closed = true;
+          stream.ended = true;
           wake(stream);
         },
       });

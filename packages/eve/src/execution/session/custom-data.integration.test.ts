@@ -37,6 +37,7 @@ import {
 } from "#protocol/session-projection/public-view.js";
 import { defineDynamic } from "#dynamic/definition.js";
 import { defineAgent } from "#public/definitions/agent.js";
+import { defineChannel, POST } from "#public/definitions/channel.js";
 import { defineHook } from "#public/definitions/hook.js";
 import { sessions } from "#public/server/index.js";
 import { createBundledRuntimeCompiledArtifactsSource } from "#runtime/compiled-artifacts-source.js";
@@ -315,6 +316,83 @@ describe("custom data events integration", () => {
         });
       } finally {
         releaseModel();
+        unregisterRuntime();
+        await runtime.dispose();
+      }
+    });
+  });
+
+  it("rejects sessions.emitData() called from a session.ended handler without appending after session.ended", async () => {
+    let endedHandlerCalled = false;
+    let endedEmitError: unknown;
+    const endedChannel = defineChannel({
+      events: {
+        "session.ended": async (_event, ctx) => {
+          endedHandlerCalled = true;
+          try {
+            await sessions.emitData(ctx.session.id, "after-end", { late: true });
+          } catch (error) {
+            endedEmitError = error;
+          }
+        },
+      },
+      routes: [POST("/test", async () => new Response("ok"))],
+    });
+    const model = markMockModel(
+      new MockLanguageModelV4({
+        doStream: async () => textStreamResult("Goodbye."),
+      }),
+    );
+
+    const test = await createTestRuntime({
+      agent: {
+        definition: defineAgent({
+          model: defineDynamic(() => ({ model, modelContextWindowTokens: 200_000 })),
+        }),
+        name: "custom-data-ended-hook-agent",
+      },
+      modules: [
+        {
+          loadNamespace: async () => ({ default: endedChannel }),
+          logicalPath: "channels/custom-ended.ts",
+        },
+      ],
+    });
+
+    await test.run(async () => {
+      const runtime = createTestInProcessRuntime({
+        compiledArtifactsSource: createBundledRuntimeCompiledArtifactsSource(),
+      });
+      const unregisterRuntime = registerInProcessRuntime(runtime);
+      try {
+        const channelAddress = createChannelAddress({
+          adapter: { kind: "channel:custom-ended" },
+          channelName: "custom-ended",
+          continuationToken: "custom-data-ended-hook",
+          runtime,
+        });
+
+        const delivery = await channelAddress.send("Wrap up", { auth: null });
+        await delivery.result();
+
+        const session = createSession(delivery.sessionId, runtime, {
+          channelKind: "channel:custom-ended",
+          channelName: "custom-ended",
+        });
+        await session.end();
+
+        await vi.waitFor(() => {
+          expect(endedHandlerCalled).toBe(true);
+        });
+        expect(endedEmitError).toBeInstanceOf(SessionNotActiveError);
+        expect(
+          await checkViolations(await runtime.getLineStream(delivery.sessionId, { follow: false })),
+        ).toEqual([]);
+        const replayEvents = await readAllEvents(
+          await runtime.getEventStream(delivery.sessionId, { follow: false }),
+        );
+        expect(replayEvents.at(-1)?.type).toBe("session.ended");
+      } finally {
         unregisterRuntime();
         await runtime.dispose();
       }
