@@ -19,9 +19,8 @@ import { renderTaskWaitResult } from "#execution/tasks/render.js";
 import {
   answerTaskCancel,
   cancelWorkingTasks,
-  sessionTaskTable,
+  sessionTaskWaitResult,
 } from "#execution/tasks/session.js";
-import { taskWaitResult } from "#execution/tasks/table.js";
 import {
   sessionCommandHookToken,
   sessionInboxHookToken,
@@ -312,8 +311,7 @@ export class SessionExecution {
       }
       if (
         paused.on === "tasks" &&
-        taskWaitResult(sessionTaskTable(this.input.cursor), { interrupted, timedOut: false }) !==
-          undefined
+        sessionTaskWaitResult(this.input.cursor, { interrupted, timedOut: false }) !== undefined
       ) {
         return await this.withSteering(turn, {});
       }
@@ -504,10 +502,9 @@ class CallWait {
   }
 
   private async resolveTaskWaits(interrupted: boolean): Promise<TaskWait[]> {
-    const table = sessionTaskTable(this.cursor);
     const waiting: TaskWait[] = [];
     for (const wait of this.taskWaits) {
-      const result = taskWaitResult(table, { interrupted, timedOut: wait.timedOut });
+      const result = sessionTaskWaitResult(this.cursor, { interrupted, timedOut: wait.timedOut });
       if (result === undefined) {
         waiting.push(wait);
         continue;

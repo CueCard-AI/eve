@@ -131,6 +131,32 @@ function waitsOnParentInteraction(view: SessionView, row: InteractionRow): boole
   );
 }
 
+function unansweredTaskRequests(
+  view: SessionView,
+  taskId: string,
+  responded: ReadonlySet<string>,
+): readonly InteractionRow[] {
+  return openInteractions(view, { about: { taskId } }).filter(
+    (row) => !waitsOnParentInteraction(view, row) && !responded.has(row.interactionId),
+  );
+}
+
+export function taskRequestKinds(
+  view: SessionView,
+  table: TaskTable,
+): ReadonlyMap<string, readonly string[]> {
+  const responded = unsettledResponseInteractionIds(view);
+  const kinds = new Map<string, readonly string[]>();
+  for (const record of workingTasks(table)) {
+    const unanswered = [...unansweredTaskRequests(view, record.id, responded)].sort(
+      (a, b) => a.introducedAt - b.introducedAt,
+    );
+    if (unanswered.length === 0) continue;
+    kinds.set(record.id, [...new Set(unanswered.map((row) => row.request.kind))]);
+  }
+  return kinds;
+}
+
 export function tasksAwaitingPerson(
   view: SessionView,
   table: TaskTable,
@@ -170,10 +196,7 @@ export function tasksAwaitingPerson(
   return workingTasks(table).filter((record) => {
     if (record.kind !== "agent" || answeredTasks.has(record.id)) return false;
     if (partiallySupersededTasks.has(record.id)) return true;
-    const open = openInteractions(view, { about: { taskId: record.id } }).filter(
-      (row) => !waitsOnParentInteraction(view, row),
-    );
-    const unanswered = open.filter((row) => !responded.has(row.interactionId));
+    const unanswered = unansweredTaskRequests(view, record.id, responded);
     if (unanswered.length === 0) return false;
     const before = options.introducedBefore;
     return before === undefined || unanswered.some((row) => row.introducedAt < before);
@@ -202,6 +225,7 @@ export function tasksWithResults(table: TaskTable): readonly TaskRecord[] {
 }
 
 export function taskWaitResult(
+  view: SessionView,
   table: TaskTable,
   wake: { readonly interrupted: boolean; readonly timedOut: boolean },
 ): TaskWaitResult | undefined {
@@ -209,10 +233,18 @@ export function taskWaitResult(
     id: record.id,
     status: record.results.at(-1)!.status,
   }));
-  const working = workingTasks(table).map((record) => record.id);
-  if (settled.length > 0 || working.length === 0) return { settled, status: "settled", working };
-  if (wake.interrupted) return { status: "interrupt", working };
-  if (wake.timedOut) return { status: "timeout", working };
+  const kinds = taskRequestKinds(view, table);
+  const allWorking = workingTasks(table);
+  const awaiting = allWorking.flatMap((record) => {
+    const waitingOn = kinds.get(record.id);
+    return waitingOn === undefined ? [] : [{ id: record.id, waitingOn }];
+  });
+  const working = allWorking.filter((record) => !kinds.has(record.id)).map((record) => record.id);
+  if (settled.length > 0 || allWorking.length === 0) {
+    return { awaiting, settled, status: "settled", working };
+  }
+  if (wake.interrupted) return { awaiting, status: "interrupt", working };
+  if (wake.timedOut) return { awaiting, status: "timeout", working };
   return undefined;
 }
 

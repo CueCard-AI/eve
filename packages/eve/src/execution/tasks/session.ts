@@ -4,13 +4,14 @@ import { hasDelegatedSessionContext } from "#execution/delegated-session-context
 import { readDurableSession } from "#execution/durable-session-read.js";
 import type { SessionStateCursor } from "#execution/session/state-cursor.js";
 import { getBlockingWorkflowToolRuns } from "#execution/tools/workflow/runs.js";
-import { taskToolResult, type TaskToolCall } from "#execution/tasks/calls.js";
+import { taskToolResult, type TaskToolCall, type TaskWaitResult } from "#execution/tasks/calls.js";
 import { renderTaskCancelResult, renderUnknownCancelTaskError } from "#execution/tasks/render.js";
 import { cancelTasksStep, type TaskRunMessage } from "#execution/tasks/steps.js";
 import {
   readTaskTable,
   taskCancelResult,
   tasksAwaitingPerson,
+  taskWaitResult,
   unsettledResponseInteractionIds,
   workingTasks,
   type TaskCancelReason,
@@ -37,6 +38,14 @@ export function isTaskRunMessage(message: WorkflowToolRunMessage): message is Ta
 
 export function sessionTaskTable(cursor: SessionStateCursor): TaskTable {
   return readTaskTable(cursor.sessionState.snapshot.session.state);
+}
+
+export function sessionTaskWaitResult(
+  cursor: SessionStateCursor,
+  wake: { readonly interrupted: boolean; readonly timedOut: boolean },
+): TaskWaitResult | undefined {
+  const session = readDurableSession(cursor.sessionState);
+  return taskWaitResult(storedProjection(session.state).view, readTaskTable(session.state), wake);
 }
 
 export async function cancelWorkingTasks(
