@@ -333,8 +333,24 @@ describe("custom data events", () => {
         { retention: "operational" },
       );
     }
+    foldLine(
+      view,
+      {
+        at: AT,
+        facts: [
+          {
+            type: "turn.settled",
+            scope: { turnId: "turn_1" },
+            data: { outcome: "completed", reply: [], turnId: "turn_1" },
+          },
+        ],
+      },
+      lines.length + 80,
+      { retention: "operational" },
+    );
     const retainedSessionRows = view.data.filter((row) => row.turnId === undefined);
-    expect(retainedSessionRows).toHaveLength(65);
+    expect(retainedSessionRows).toHaveLength(64);
+    expect(retainedSessionRows[0]?.id).toBe("k_16");
     expect(retainedSessionRows.at(-1)?.id).toBe("k_79");
   });
 });

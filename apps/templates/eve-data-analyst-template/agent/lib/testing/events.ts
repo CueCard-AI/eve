@@ -31,6 +31,7 @@ export const hookContext = (
   overrides: Partial<HookContext<"turn.started">> = {}
 ): HookContext<"turn.started"> => {
   const context: HookContext<"turn.started"> & {
+    emitData: (kind: string, value: unknown, options?: unknown) => void;
     end: (reason?: string) => void;
   } = {
     ...sessionContext(),
@@ -39,6 +40,9 @@ export const hookContext = (
       throw new Error("Unexpected cancellation.");
     },
     channel: { kind: "channel:slack", metadata: {} },
+    emitData: () => {
+      throw new Error("Unexpected custom data emit.");
+    },
     end: () => {
       throw new Error("Unexpected session end.");
     },

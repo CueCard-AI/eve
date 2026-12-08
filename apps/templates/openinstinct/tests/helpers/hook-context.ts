@@ -30,12 +30,14 @@ export function hookContextFor({
   view = emptySessionView(),
 }: TestHookContextOptions = {}): HookContext<"turn.settled"> {
   const context: HookContext<"turn.settled"> & {
+    emitData: (kind: string, value: unknown, options?: unknown) => void;
     end: (reason?: string) => void;
   } = {
     agent: { name: agentName },
     cancel: () => undefined,
     channel,
     continue: continueTurn,
+    emitData: () => undefined,
     end: () => undefined,
     async getSandbox() {
       throw new Error("Sandbox access is outside this focused test.");

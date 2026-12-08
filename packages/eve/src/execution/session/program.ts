@@ -350,6 +350,7 @@ async function runSessionLoop(
       if (next.kind === "prewarm") {
         if (
           prewarmSettled &&
+          unstartedData.length === 0 &&
           progress.caller === undefined &&
           workingTasks(sessionTaskTable(cursor)).length === 0 &&
           queue.pendingCount === 0 &&
@@ -428,7 +429,10 @@ async function runSessionLoop(
   const runDeliveredTurn = async (
     next: Extract<NextTurnInstruction, { kind: "turn" }>,
   ): Promise<SessionActionResult> => {
-    const transfer = await handoff.tryTransfer(next, transferState());
+    const transfer =
+      unstartedData.length > 0
+        ? { kind: "continue" as const }
+        : await handoff.tryTransfer(next, transferState());
     if (transfer.kind === "transferred") return transfer;
     if (next.delivery.caller !== undefined) progress.caller = next.delivery.caller;
     return { action: await runTurn({ delivery: next.delivery }), kind: "action" };
