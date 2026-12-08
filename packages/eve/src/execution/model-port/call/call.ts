@@ -50,7 +50,7 @@ import {
 import { awaitsProviderToolResult } from "#shared/provider-tool-history.js";
 import { estimateRequestEnvelope } from "#execution/model-port/request-envelope.js";
 import { summarizeKnownError } from "#execution/model-port/semantic-errors/index.js";
-import { retryRun } from "#harness/session-machine/runs.js";
+import { recordRunUsage, retryRun } from "#harness/session-machine/runs.js";
 import { discardAttempt } from "#harness/session-machine/transitions.js";
 import { activeTurnId } from "#harness/session-machine/view.js";
 import { stepSourceOf, type SessionStore, type StepRuntime } from "#execution/step-session.js";
@@ -226,6 +226,7 @@ export class ModelCaller {
       } catch (error) {
         throwIfSessionStreamDead(error);
         if (this.compactionFailure !== undefined) throw this.compactionFailure.error;
+        if (this.runtime.config.abortSignal?.aborted === true) await this.keepCancelledUsage();
         throwIfTurnAborted(this.runtime.config.abortSignal);
         this.input.generation.check();
         const { renewCredential } = this.input;
@@ -352,6 +353,13 @@ export class ModelCaller {
       );
     }
     return this.request.history;
+  }
+
+  private async keepCancelledUsage(): Promise<void> {
+    const usage = this.takeUnkeptUsage();
+    const { runId } = this.store.position();
+    if (usage === undefined || runId === undefined) return;
+    await this.store.apply(recordRunUsage(runId, usage));
   }
 
   takeUnkeptUsage(): Usage | undefined {
