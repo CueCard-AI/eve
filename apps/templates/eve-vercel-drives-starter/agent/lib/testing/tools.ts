@@ -20,7 +20,7 @@ export const toolContext = (toolName: string): ToolContext => {
   const context = {
     abortSignal: new AbortController().signal,
     callId: "call_1",
-    channel: { kind: "channel:slack", metadata: {} },
+    channel: { kind: "channel:slack" as const, metadata: {} },
     emitData: unsupported("custom data emission"),
     getSandbox: unsupported("a session sandbox"),
     getToken: unsupported("tool auth tokens"),

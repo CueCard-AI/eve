@@ -192,7 +192,7 @@ function toolContext() {
     },
     abortSignal: new AbortController().signal,
     callId: "call-1",
-    channel: { kind: "channel:eve", metadata: {} },
+    channel: { kind: "channel:eve" as const, metadata: {} },
     emitData() {
       throw new Error("Custom data emission is outside this focused test.");
     },

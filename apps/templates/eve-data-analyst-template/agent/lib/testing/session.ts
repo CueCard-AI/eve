@@ -143,7 +143,7 @@ export const toolContext = (
     ...sessionContext(options),
     abortSignal: new AbortController().signal,
     callId: "call-1",
-    channel: { kind: "channel:slack", metadata: {} },
+    channel: { kind: "channel:slack" as const, metadata: {} },
     emitData: () => {
       throw new Error("This test does not provide custom data emission.");
     },

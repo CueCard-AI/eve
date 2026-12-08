@@ -29,10 +29,7 @@ export function hookContextFor({
   turnId = "turn-1",
   view = emptySessionView(),
 }: TestHookContextOptions = {}): HookContext<"turn.settled"> {
-  const context: HookContext<"turn.settled"> & {
-    emitData: (kind: string, value: unknown, options?: unknown) => void;
-    end: (reason?: string) => void;
-  } = {
+  const context = {
     agent: { name: agentName },
     cancel: () => undefined,
     channel,
@@ -42,7 +39,13 @@ export function hookContextFor({
     async getSandbox() {
       throw new Error("Sandbox access is outside this focused test.");
     },
-    memo: async (_key, fn) =>
+    memo: async <T>(
+      _key: string,
+      fn: (attempt: {
+        abortSignal: AbortSignal;
+        idempotencyKey: string;
+      }) => T | Promise<T>
+    ): Promise<T> =>
       fn({ abortSignal: new AbortController().signal, idempotencyKey: "memo" }),
     now,
     occurrence: {
@@ -56,8 +59,8 @@ export function hookContextFor({
       parent,
       turn: { id: turnId, sequence: 0 },
     },
-    turn: { id: turnId, input: [], status: "running" },
+    turn: { id: turnId, input: [], status: "running" as const },
     view,
   };
-  return context;
+  return context as HookContext<"turn.settled">;
 }
