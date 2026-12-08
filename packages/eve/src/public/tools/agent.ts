@@ -2,7 +2,7 @@ import type { ModelOption } from "#models/options.js";
 import {
   agentModelsServeWorkflow,
   type AgentModelsToolInput,
-} from "#runtime/subagents/workflow.js";
+} from "#hosts/workflow/subagents/workflow.js";
 import { attachAgentToolModels, parseAgentToolModels } from "#tools/agent-models.js";
 import { agent as agentTool } from "#tools/framework/agent.js";
 import { frameworkTool } from "#tools/provided/framework-tool.js";

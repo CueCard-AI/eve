@@ -8,15 +8,6 @@ export interface ProgramAgentCallInput {
   readonly outputSchema?: JsonObject;
 }
 
-export async function programAgentCallWorkflow(
-  input: ProgramAgentCallInput,
-  ctx: WorkflowToolContext,
-): Promise<JsonValue> {
-  "use workflow";
-
-  return await callProgramAgent(input, ctx);
-}
-
 export async function callProgramAgent(
   input: ProgramAgentCallInput,
   ctx: WorkflowToolContext,
