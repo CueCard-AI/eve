@@ -1,21 +1,34 @@
 // @linux-only: in-process session host; compiled from memory
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { createWorld } from "#compiled/@workflow/world-local/index.js";
 import { createChannelAddress } from "#channel/channel-address.js";
 import { createSession } from "#channel/session.js";
 import { SessionNotActiveError } from "#channel/session-not-active-error.js";
 import { conversationOf } from "#client/conversation.js";
+import { EVE_VERSION_ATTRIBUTE } from "#execution/eve-workflow-attributes.js";
 import { registerInProcessRuntime } from "#execution/hosts.js";
+import {
+  sessionCommandHookToken,
+  sessionInboxHookToken,
+} from "#execution/session-inbox/address.js";
+import { dispatchWorkflowSessionCommand } from "#execution/workflow-runtime.js";
+import { resolveInstalledPackageInfo } from "#internal/application/package.js";
 import { createTestRuntime } from "#internal/testing/app-harness.js";
 import { createTestInProcessRuntime } from "#internal/testing/in-process-runtime.js";
 import { markMockModel } from "#internal/mock-model-identity.js";
 import { textStreamResult, toolCallsStreamResult } from "#internal/testing/approval-resume.js";
+import { getRun, setWorld } from "#internal/workflow/runtime.js";
 import type { SessionStreamEvent } from "#protocol/session-event.js";
 import { createStreamChecker, type Violation } from "#protocol/session-events/checker.js";
-import { isStoredLine } from "#protocol/session-events/envelope.js";
+import { encodeLineBytes, isStoredLine } from "#protocol/session-events/envelope.js";
 import { schemaViolation } from "#protocol/session-events/schemas.js";
+import { createEventReader } from "#protocol/session-lines.js";
 import {
   data,
   emptySessionView,
@@ -202,5 +215,225 @@ describe("custom data events integration", () => {
         await runtime.dispose();
       }
     });
+  });
+
+  it("delivers sessions.emitData() to live subscribers before an in-flight model step settles", async () => {
+    let signalModelStarted!: () => void;
+    const modelStarted = new Promise<void>((resolve) => {
+      signalModelStarted = resolve;
+    });
+    let releaseModel!: () => void;
+    const modelGate = new Promise<void>((resolve) => {
+      releaseModel = resolve;
+    });
+    let modelSettledBeforeData = false;
+    let modelDone = false;
+
+    const model = markMockModel(
+      new MockLanguageModelV4({
+        doStream: async () => {
+          signalModelStarted();
+          await modelGate;
+          modelDone = true;
+          return textStreamResult("Done.");
+        },
+      }),
+    );
+
+    const test = await createTestRuntime({
+      agent: {
+        definition: defineAgent({
+          model: defineDynamic(() => ({ model, modelContextWindowTokens: 200_000 })),
+        }),
+        name: "custom-data-mid-turn-agent",
+      },
+    });
+
+    await test.run(async () => {
+      const runtime = createTestInProcessRuntime({
+        compiledArtifactsSource: createBundledRuntimeCompiledArtifactsSource(),
+      });
+      const unregisterRuntime = registerInProcessRuntime(runtime);
+      try {
+        const channelAddress = createChannelAddress({
+          adapter: { kind: "http" },
+          channelName: "http",
+          continuationToken: "custom-data-mid-turn",
+          runtime,
+        });
+
+        const delivery = await channelAddress.send("Generate a title while thinking", {
+          auth: null,
+        });
+        const liveStream = await runtime.getEventStream(delivery.sessionId, { follow: true });
+        const reader = liveStream.getReader();
+
+        const liveEvents: SessionStreamEvent[] = [];
+        let resolveDataArrived!: () => void;
+        const dataArrived = new Promise<void>((resolve) => {
+          resolveDataArrived = resolve;
+        });
+
+        const pump = (async () => {
+          for (let next = await reader.read(); !next.done; next = await reader.read()) {
+            liveEvents.push(next.value);
+            if (next.value.type === "data.emitted") {
+              modelSettledBeforeData = modelDone;
+              resolveDataArrived();
+            }
+          }
+        })();
+
+        await modelStarted;
+        await sessions.emitData(
+          delivery.sessionId,
+          "session-title",
+          { title: "Ready mid-turn" },
+          { id: "current" },
+        );
+        await dataArrived;
+
+        expect(modelDone).toBe(false);
+        expect(modelSettledBeforeData).toBe(false);
+        expect(liveEvents.some((event) => event.type === "model.settled")).toBe(false);
+
+        releaseModel();
+        await delivery.result();
+        await reader.cancel();
+        await pump.catch(() => undefined);
+
+        const streamViolations = await checkViolations(
+          await runtime.getLineStream(delivery.sessionId, { follow: false }),
+        );
+        expect(streamViolations).toEqual([]);
+
+        const replayEvents = await readAllEvents(
+          await runtime.getEventStream(delivery.sessionId, { follow: false }),
+        );
+        expect(latestData(foldEvents(emptySessionView(), replayEvents), "session-title")).toEqual({
+          title: "Ready mid-turn",
+        });
+      } finally {
+        releaseModel();
+        unregisterRuntime();
+        await runtime.dispose();
+      }
+    });
+  });
+
+  it("appends out-of-band data directly to an active Workflow World stream while a step writer stays open", async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "eve-custom-data-world-"));
+    const world = createWorld({ dataDir });
+    setWorld(world);
+    try {
+      const deploymentId = await world.getDeploymentId();
+      const created = await world.events.create(null, {
+        eventType: "run_created",
+        specVersion: 2,
+        eventData: {
+          allowReservedAttributes: true,
+          attributes: { [EVE_VERSION_ATTRIBUTE]: resolveInstalledPackageInfo().version },
+          deploymentId,
+          workflowName: "test",
+          input: [],
+        },
+      });
+      const runId = created.run!.runId;
+      await world.events.create(runId, {
+        eventType: "hook_created",
+        specVersion: 2,
+        correlationId: `hook_${runId}`,
+        eventData: {
+          token: sessionInboxHookToken(sessionCommandHookToken(runId)),
+          metadata: new TextEncoder().encode(`devl${JSON.stringify([{ sessionId: 1 }, runId])}`),
+        },
+      });
+
+      const stepOps: Promise<void>[] = [];
+      const stepWriter = getRun(runId).getWritable<Uint8Array>({ ops: stepOps }).getWriter();
+      const at = "2026-12-08T00:00:00.000Z";
+      await stepWriter.write(
+        encodeLineBytes({
+          at,
+          facts: [{ type: "session.started", data: {} }],
+        }),
+      );
+
+      const readable = getRun(runId).getReadable<Uint8Array>();
+      const reader = readable.getReader();
+      const decoder = new TextDecoder();
+
+      const firstChunk = await reader.read();
+      expect(firstChunk.done).toBe(false);
+
+      const emitResult = await dispatchWorkflowSessionCommand({
+        sessionId: runId,
+        command: {
+          kind: "emit-data",
+          dataKind: "session-title",
+          value: { title: "World mid-turn" },
+          id: "current",
+        },
+      });
+      expect(emitResult).toMatchObject({ status: "accepted", sessionId: runId });
+
+      const secondChunk = await reader.read();
+      expect(secondChunk.done).toBe(false);
+      const emittedLine = JSON.parse(decoder.decode(secondChunk.value).trim()) as unknown;
+      expect(emittedLine).toMatchObject({
+        outOfBand: true,
+        facts: [
+          {
+            type: "data.emitted",
+            data: { kind: "session-title", id: "current", value: { title: "World mid-turn" } },
+          },
+        ],
+      });
+
+      await stepWriter.write(
+        encodeLineBytes({
+          at,
+          facts: [{ type: "session.ended", data: { outcome: "completed" } }],
+        }),
+      );
+      await stepWriter.close();
+      await Promise.all(stepOps);
+
+      const thirdChunk = await reader.read();
+      expect(thirdChunk.done).toBe(false);
+      expect((await reader.read()).done).toBe(true);
+
+      const checker = createStreamChecker({ validate: schemaViolation });
+      const eventReader = createEventReader();
+      const rawLines = [firstChunk.value, secondChunk.value, thirdChunk.value].map((chunk) =>
+        JSON.parse(decoder.decode(chunk).trim()),
+      );
+      const allEvents: SessionStreamEvent[] = [];
+      const violations: Violation[] = [];
+      rawLines.forEach((raw, index) => {
+        if (!isStoredLine(raw)) throw new Error(`Line ${index} is not a stored line.`);
+        violations.push(...checker.check(raw, index));
+        allEvents.push(...eventReader.read(raw, index));
+      });
+      expect(violations).toEqual([]);
+      expect(latestData(foldEvents(emptySessionView(), allEvents), "session-title")).toEqual({
+        title: "World mid-turn",
+      });
+
+      const lateResult = await dispatchWorkflowSessionCommand({
+        sessionId: runId,
+        command: {
+          kind: "emit-data",
+          dataKind: "session-title",
+          value: { title: "After close" },
+          id: "current",
+        },
+      });
+      expect(lateResult).toEqual({ status: "no_active_session" });
+    } finally {
+      setWorld(undefined);
+      await world.close?.();
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });

@@ -369,20 +369,34 @@ export function followInterruptedAttempt(
   });
 }
 
+function isOutOfBandLine(line: StoredLine | undefined): boolean {
+  return line !== undefined && "facts" in line && line.outOfBand === true;
+}
+
 async function readLinesFrom(sessionId: string, first: number): Promise<OrphanedLine[]> {
   const tail = await readSessionStreamTailIndex(sessionId);
   if (tail + 1 < first) throw new Error("Session checkpoint is ahead of its stream.");
   const lines: OrphanedLine[] = [];
   if (tail < first) return lines;
-  let position = first;
-  for await (const record of streamSessionLines(sessionId, { follow: false, startIndex: first })) {
+  let physical = 0;
+  let stepPosition = 0;
+  for await (const record of streamSessionLines(sessionId, { follow: false, startIndex: 0 })) {
     if (record.position > tail) break;
-    if (record.line === undefined || record.position !== position) {
+    if (record.position !== physical) {
       throw new Error("Cannot reconcile an unreadable or missing session line.");
     }
-    lines.push({ line: record.line, position: position++ });
+    physical += 1;
+    if (isOutOfBandLine(record.line)) continue;
+    if (stepPosition >= first) {
+      if (record.line === undefined) {
+        throw new Error("Cannot reconcile an unreadable or missing session line.");
+      }
+      lines.push({ line: record.line, position: stepPosition });
+    }
+    stepPosition += 1;
   }
-  if (position !== tail + 1) throw new Error("Session stream ended before its reported tail.");
+  if (physical !== tail + 1) throw new Error("Session stream ended before its reported tail.");
+  if (stepPosition < first) throw new Error("Session checkpoint is ahead of its stream.");
   return lines;
 }
 
@@ -436,7 +450,6 @@ export function openSessionEventPublisher(input: {
 }): SessionEventPublisher {
   const { ctx } = input;
   const orphaned = [...(input.orphaned ?? [])];
-  const writer = openSessionEventWriter(input.sessionWritable);
   const committing = createLineCommitter();
   let before: SessionView | undefined;
   let emit: (publication: SessionPublication) => Promise<readonly WrittenEvent[]>;
@@ -452,6 +465,7 @@ export function openSessionEventPublisher(input: {
       }
     },
   });
+  const writer = openSessionEventWriter(input.sessionWritable);
   const emitOne = async (publication: SessionPublication): Promise<readonly WrittenEvent[]> => {
     const committer = await committing;
     if (before === undefined) before = copyView(currentView(ctx));

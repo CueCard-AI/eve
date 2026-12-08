@@ -9,6 +9,7 @@ interface MemoryStream {
 
 export interface MemoryLineStore extends SessionLineStore {
   open(sessionId: string): WritableStream<Uint8Array>;
+  append(sessionId: string, chunk: Uint8Array): boolean;
   expire(sessionId: string): void;
   sessions(): readonly string[];
 }
@@ -45,6 +46,13 @@ export function createMemoryLineStore(): MemoryLineStore {
     },
     async tail(sessionId) {
       return streamOf(sessionId).chunks.length - 1;
+    },
+    append(sessionId, chunk) {
+      const stream = streams.get(sessionId);
+      if (stream === undefined || stream.closed || stream.expired) return false;
+      stream.chunks.push(chunk.slice());
+      wake(stream);
+      return true;
     },
     open(sessionId) {
       if (streams.has(sessionId)) throw new Error(`Session "${sessionId}" already has a stream.`);

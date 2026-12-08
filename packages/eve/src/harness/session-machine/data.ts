@@ -1,7 +1,13 @@
 import type { SessionPublication } from "#harness/types.js";
-import type { JsonValue, Scope } from "#protocol/session-events/envelope.js";
+import {
+  encodeLineBytes,
+  type CommitLine,
+  type JsonValue,
+  type Scope,
+} from "#protocol/session-events/envelope.js";
 import {
   validateCustomDataPayload,
+  type DataEmitted,
   type EmitDataOptions,
 } from "#protocol/session-events/families/data.js";
 import { commitOf } from "./commit.js";
@@ -38,4 +44,17 @@ export function buildDataPublication(input: CustomDataPublication): SessionPubli
       data,
     },
   ]);
+}
+
+export function buildOutOfBandDataLineBytes(
+  input: Pick<CustomDataPublication, "kind" | "value" | "options">,
+  at: string = new Date().toISOString(),
+): Uint8Array {
+  const data = validateCustomDataPayload(input.kind, input.value, input.options);
+  const line: CommitLine<DataEmitted> = {
+    at,
+    facts: [{ type: "data.emitted", data }],
+    outOfBand: true,
+  };
+  return encodeLineBytes(line);
 }

@@ -29,6 +29,7 @@ import type { SessionHost } from "#execution/session/program.js";
 import { turnStepOn, type SessionStepHost } from "#execution/session/turn-step.js";
 import { createInProcessToolStubs } from "#execution/in-process/tool-stubs.js";
 import { applyRunMessagesOn } from "#execution/tools/workflow/apply-run-messages.js";
+import { buildOutOfBandDataLineBytes } from "#harness/session-machine/data.js";
 import { isHookNotFound } from "#shared/run-errors.js";
 import { createUlid } from "#shared/ulid.js";
 import {
@@ -121,6 +122,20 @@ export function createInProcessHost(
 
   const deliverCommand: InProcessHost["deliverCommand"] = async (token, command) => {
     const identified = identifyCommand(command);
+    if (identified.kind === "emit-data") {
+      const owner = inboxes.holder(token);
+      if (owner === undefined) return inactiveCommandResult(identified);
+      if ((await lines.tail(owner)) >= 0) {
+        const bytes = buildOutOfBandDataLineBytes({
+          kind: identified.dataKind,
+          value: identified.value,
+          options: identified.id === undefined ? undefined : { id: identified.id },
+        });
+        return lines.append(owner, bytes)
+          ? activeCommandResult(identified, owner)
+          : inactiveCommandResult(identified);
+      }
+    }
     const delivery = await inboxes.deliver(token, identified);
     if (delivery?.kind !== "delivered") return inactiveCommandResult(identified);
     if (identified.kind === "reset") await addressesReleased(inboxes, delivery.owner);

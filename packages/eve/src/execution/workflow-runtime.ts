@@ -10,6 +10,8 @@ import {
   HookConflictError,
   HookNotFoundError,
   RunExpiredError,
+  StreamError,
+  StreamExpiredError,
   WorkflowRunNotFoundError,
 } from "#compiled/@workflow/errors/index.js";
 
@@ -37,6 +39,7 @@ import { resolveInstalledPackageInfo } from "#internal/application/package.js";
 import { createLogger } from "#internal/logging.js";
 import { formatCapabilityError } from "#internal/capability-error.js";
 import {
+  getRun,
   getWorld,
   start,
   type Run,
@@ -80,8 +83,10 @@ import {
   resolveStrandedSessionId,
 } from "#execution/session-inbox/end-stranded-session.js";
 import { waitForSessionHooksRelease } from "#execution/session-inbox/hook-release.js";
+import { buildOutOfBandDataLineBytes } from "#harness/session-machine/data.js";
 import {
   AcceptedSessionIdentityError,
+  requireSessionId,
   resolveSessionInbox,
   resumeSessionInbox,
 } from "#execution/session-inbox/resume.js";
@@ -91,6 +96,7 @@ import {
   assertRunnableSessionOwner,
   findSessionHookHolder,
   StrandedSessionOwnerError,
+  strandedIfDeploymentDeleted,
 } from "#execution/session-inbox/owner.js";
 import { describeStrandedSession, SessionStrandedError } from "#channel/session-stranded-error.js";
 const EVE_PACKAGE_INFO = resolveInstalledPackageInfo();
@@ -336,6 +342,10 @@ async function dispatchWorkflowCommand<TCommand extends SessionCommand>(
         : await prewarmWorkflowSession(token.sessionId, command.targetDeploymentId)
     ) as SessionCommandResult<TCommand>;
   }
+  if (command.kind === "emit-data") {
+    const direct = await emitWorkflowDataDirect(token, command);
+    if (direct !== undefined) return direct as SessionCommandResult<TCommand>;
+  }
   let hook: SessionInboxOwnerRecord;
   let inbox: string | undefined;
   let startAddress: string | undefined;
@@ -420,6 +430,104 @@ export async function dispatchWorkflowSessionCommand<TCommand extends SessionCom
   } catch (error) {
     if (!(error instanceof StrandedSessionOwnerError)) throw error;
     return await settleStrandedCommand(address, command, error);
+  }
+}
+
+type EmitDataCommand = Extract<SessionCommand, { readonly kind: "emit-data" }>;
+
+function defaultSessionStreamName(sessionId: string): string {
+  return `${sessionId.replace("wrun_", "strm_")}_user`;
+}
+
+function isStreamMissingError(error: unknown): boolean {
+  for (const candidate of walkCauseChain(error)) {
+    if (StreamError.is(candidate) && candidate.status === 404) return true;
+  }
+  return false;
+}
+
+function isInactiveStreamWriteError(error: unknown): boolean {
+  if (isInactiveCommandTarget(error)) return true;
+  for (const candidate of walkCauseChain(error)) {
+    if (StreamExpiredError.is(candidate)) return true;
+    if (
+      StreamError.is(candidate) &&
+      (candidate.status === 404 || candidate.status === 409 || candidate.status === 410)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function emitWorkflowDataDirect(
+  token: string | SessionInboxAddress,
+  command: EmitDataCommand,
+): Promise<SessionCommandResult<EmitDataCommand> | undefined> {
+  const logicalToken = logicalSessionToken(token);
+  const physicalToken = sessionInboxHookToken(logicalToken);
+  const holder = await findSessionHookHolder(physicalToken);
+  if (holder === undefined) return undefined;
+  await assertRunnableSessionOwner(holder);
+  let sessionId: string;
+  if (holder.hook !== undefined) {
+    try {
+      const resolved = requireSessionId(await holder.hook.metadata);
+      sessionId = typeof token === "string" ? resolved : token.sessionId;
+    } catch (error) {
+      const stranded = await strandedIfDeploymentDeleted(error, holder.hook);
+      throw stranded;
+    }
+  } else {
+    if (typeof token === "string") return undefined;
+    sessionId = token.sessionId;
+  }
+
+  try {
+    const world = await getWorld();
+    const getInfo = world.streams?.getInfo;
+    if (typeof getInfo === "function") {
+      let info: { readonly tailIndex: number; readonly done: boolean };
+      try {
+        info = await getInfo.call(world.streams, sessionId, defaultSessionStreamName(sessionId));
+      } catch (error) {
+        if (isStreamMissingError(error)) return undefined;
+        throw error;
+      }
+      if (info.done) return inactiveCommandResult(command);
+      if (info.tailIndex < 0) return undefined;
+    } else {
+      let tailIndex: number;
+      try {
+        tailIndex = await readSessionStreamTailIndex(sessionId);
+      } catch (error) {
+        if (isStreamMissingError(error)) return undefined;
+        throw error;
+      }
+      if (tailIndex < 0) return undefined;
+    }
+
+    const bytes = buildOutOfBandDataLineBytes({
+      kind: command.dataKind,
+      value: command.value,
+      options: command.id === undefined ? undefined : { id: command.id },
+    });
+    const ops: Promise<void>[] = [];
+    const writable = getRun(sessionId).getWritable<Uint8Array>({ ops });
+    const writer = writable.getWriter();
+    try {
+      await writer.write(bytes);
+    } finally {
+      writer.releaseLock();
+    }
+    await Promise.all(ops);
+    return activeCommandResult(command, sessionId);
+  } catch (error) {
+    if (error instanceof StrandedSessionOwnerError) throw error;
+    const stranded = await strandedIfDeploymentDeleted(error, holder.hook ?? holder.runId);
+    if (stranded !== error) throw stranded;
+    if (isInactiveStreamWriteError(error)) return inactiveCommandResult(command);
+    throw error;
   }
 }
 

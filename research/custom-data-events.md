@@ -41,7 +41,7 @@ All three server emitters share `EmitDataOptions = { id?: string; scope?: "sessi
 
 1. **Hooks (`HookBaseContext.emitData`)**: `ctx.emitData(kind, value, options?)`. Buffered while the hook runs and committed after the hook settles. Defaults to session scope on `delivery.*` / `session.*` hooks and turn scope on in-turn hooks; no-op on `session.ended`.
 2. **Tools (`ToolContext.emitData`)**: `ctx.emitData(kind, value, options?)`. Streams during tool execution, defaulting to the active turn scope.
-3. **Server session handles (`Session.emitData` and `eve/server` `sessions.emitData`)**: `await session.emitData(kind, value, { id? })` and `await sessions.emitData(sessionId, kind, value, { id? })`. Always session-scoped; delivers a server-only command to the active session so background jobs, schedules, and routes running alongside a turn can append data without blocking hooks. Browser `ClientSession` does not expose `emitData`.
+3. **Server session handles (`Session.emitData` and `eve/server` `sessions.emitData`)**: `await session.emitData(kind, value, { id? })` and `await sessions.emitData(sessionId, kind, value, { id? })`. Always session-scoped; once the session has opened (`session.started` written), appends an `outOfBand: true` `data.emitted` commit line straight to the session stream without waiting behind an in-flight model step (falling back to the session inbox if called before `session.started`). Orphan reconciliation on step retries skips `outOfBand: true` lines so out-of-band writes never shift step line positions. Browser `ClientSession` does not expose `emitData`.
 
 ### Client consumption
 
