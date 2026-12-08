@@ -185,6 +185,7 @@ export type SessionCommand =
       readonly requestId?: string;
       readonly turnPolicy?: TurnMode;
       readonly principalPolicy?: PrincipalPolicy;
+      readonly reply?: true;
     }
   | ({
       readonly kind: "cancel";
@@ -281,6 +282,7 @@ export interface DeliverHookPayload {
   readonly payloads: readonly DeliverPayload[];
   readonly turnPolicy?: TurnMode;
   readonly principalPolicy?: PrincipalPolicy;
+  readonly reply?: true;
 }
 
 export interface SessionTimeoutHookPayload {
