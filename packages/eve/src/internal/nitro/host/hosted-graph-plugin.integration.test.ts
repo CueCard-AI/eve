@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 import { resolvePackageExportPath, resolvePackageRoot } from "#internal/application/package.js";
 import type { ExternalsPolicy } from "#internal/nitro/host/externals-policy.js";
 import { createHostedGraphPlugin } from "#internal/nitro/host/hosted-graph-plugin.js";
-import { bundleThroughPlugins } from "#internal/testing/rolldown-plugin-harness.js";
-import { useTemporaryDirectories } from "#internal/testing/use-temporary-app-roots.js";
+import { bundleThroughPlugins } from "#testing/rolldown-plugin-harness.js";
+import { useTemporaryDirectories } from "#testing/use-temporary-app-roots.js";
 
 const createDirectory = useTemporaryDirectories();
 
