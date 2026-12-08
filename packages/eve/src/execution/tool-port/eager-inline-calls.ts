@@ -8,8 +8,8 @@ import {
   settleFailedCall,
 } from "./call-executor.js";
 import type { HarnessToolDefinition } from "#harness/execute-tool.js";
-import { MAX_NOTED_CALLS, truncateNotedInput } from "#harness/interrupted-attempt.js";
-import { createFrameworkUserMessage, type HarnessModelMessage } from "#harness/messages.js";
+import type { InterruptedCall } from "#harness/interrupted-attempt.js";
+import type { JsonValue } from "#shared/json.js";
 import {
   findSessionStreamWriteError,
   type SessionStreamWriteError,
@@ -52,59 +52,21 @@ export interface SettledEagerWork {
   readonly hasSignIn: boolean;
 }
 
-const MAX_NOTED_OUTPUT_LENGTH = 2_000;
-
-function formatSettledOutput(outcome: CallOutcome): string {
-  const part = outcome.settled.at(-1)?.part;
-  if (part === undefined) return "completed";
-  const { output } = part;
-  let text: string;
-  switch (output.type) {
-    case "text":
-      text = output.value;
-      break;
-    case "error-text":
-      text = `error: ${output.value}`;
-      break;
-    case "json":
-      text = JSON.stringify(output.value);
-      break;
-    case "error-json":
-      text = `error: ${JSON.stringify(output.value)}`;
-      break;
-    case "content":
-      text = output.value
-        .map((item) => (item.type === "text" ? item.text : `[${item.type}]`))
-        .join(" ");
-      break;
-    default:
-      text = JSON.stringify(output);
-  }
-  return text.length <= MAX_NOTED_OUTPUT_LENGTH
-    ? text
-    : `${text.slice(0, MAX_NOTED_OUTPUT_LENGTH)}… (truncated)`;
-}
-
-export function eagerInterruptedAttemptNote(
+export function settledEagerCallsToInterrupted(
   calls: readonly SettledEagerCall[],
-): HarnessModelMessage | undefined {
-  if (calls.length === 0) return undefined;
-  const lines = calls.slice(0, MAX_NOTED_CALLS).map(({ call, outcome }) => {
-    const input =
-      call.input === undefined ? "" : ` ${truncateNotedInput(JSON.stringify(call.input))}`;
-    return `- ${call.toolName}${input}: ${formatSettledOutput(outcome)}`;
-  });
-  if (calls.length > MAX_NOTED_CALLS) {
-    lines.push(`- ${calls.length - MAX_NOTED_CALLS} more calls.`);
+): Map<string, InterruptedCall> {
+  const interrupted = new Map<string, InterruptedCall>();
+  for (const { call, outcome } of calls) {
+    const outputType = outcome.settled.at(-1)?.part.output.type;
+    const failed = outputType === "error-text" || outputType === "error-json";
+    interrupted.set(call.toolCallId, {
+      ...(call.input !== undefined && { input: call.input as JsonValue }),
+      name: call.toolName,
+      outcome: failed ? "failed" : "completed",
+      started: true,
+    });
   }
-  return createFrameworkUserMessage(
-    "execution.retry",
-    [
-      "The previous model response stream was interrupted after these tool calls had already started and finished executing:",
-      ...lines,
-      "Do not repeat calls whose side effects already took effect; continue from these results.",
-    ].join("\n"),
-  );
+  return interrupted;
 }
 
 export interface EagerInlineCalls {

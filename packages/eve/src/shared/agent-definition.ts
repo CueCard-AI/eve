@@ -244,10 +244,10 @@ export interface AgentExperimentalDefinition {
    * ends early (`length`, `content-filter`, or a mid-stream failure) may
    * already have executed. When an attempt fails mid-stream after an eager call
    * has started, eve settles in-flight calls (cancelling any promoted tasks) and
-   * appends a plain-text retry note listing the executed calls and results to
-   * session history so retries and later turns do not repeat completed side
-   * effects, suppressing automatic retries only if settlement fails or an eager
-   * call triggered authorization.
+   * appends an interrupted-attempt note listing the executed calls and their
+   * completion status (without raw tool outputs) to session history so retries
+   * and later turns do not repeat completed side effects, suppressing automatic
+   * retries only if settlement fails or an eager call triggered authorization.
    *
    * @default false
    */

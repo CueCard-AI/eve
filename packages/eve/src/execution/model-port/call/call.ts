@@ -109,10 +109,11 @@ import {
   type InlineCallResults,
   NO_INLINE_CALLS,
 } from "#execution/tool-port/call-executor.js";
+import { interruptedAttemptNote } from "#harness/interrupted-attempt.js";
 import {
   createEagerInlineCalls,
-  eagerInterruptedAttemptNote,
   type EagerInlineCalls,
+  settledEagerCallsToInterrupted,
 } from "#execution/tool-port/eager-inline-calls.js";
 import { extractGatewayCostUsd } from "./usage.js";
 import type { Usage } from "#protocol/session-events/envelope.js";
@@ -741,13 +742,12 @@ export class ModelCaller {
             turnId: store.position().turnId,
           });
         }
-        const note = eagerInterruptedAttemptNote(settled.calls);
+        const note = interruptedAttemptNote(settledEagerCallsToInterrupted(settled.calls));
         if (note !== undefined) {
           const nextHistory = [...this.request.history, note];
           this.prompt.messages = nextHistory;
           this.projectedMessages = projectPrompt(this.prompt);
           this.request = { ...this.request, history: nextHistory };
-          this.runtime.ctx.set(HistoryStateKey, this.request.historyState);
           this.store.setSession(changeHistory(this.store.session(), { extend: nextHistory }));
         }
       } catch (settleError) {

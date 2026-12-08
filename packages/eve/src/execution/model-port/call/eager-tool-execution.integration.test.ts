@@ -602,8 +602,9 @@ describe("eager inline tool execution (real AI SDK)", () => {
 
     const retryPrompt = JSON.stringify(doStream.mock.calls[1]?.[0]?.prompt ?? []);
     expect(retryPrompt).toContain("post_message");
-    expect(retryPrompt).toContain('\\"posted\\":\\"first\\"');
-    expect(retryPrompt).toContain('\\"posted\\":\\"second\\"');
+    expect(retryPrompt).toContain("This call completed");
+    expect(retryPrompt).not.toContain('\\"posted\\":\\"first\\"');
+    expect(retryPrompt).not.toContain('\\"posted\\":\\"second\\"');
     expect(
       step.session.history.some(
         (message) =>
@@ -990,9 +991,7 @@ describe("eager inline tool execution (real AI SDK)", () => {
     expect(doStream).toHaveBeenCalledTimes(2);
     const retryPrompt = JSON.stringify(doStream.mock.calls[1]?.[0]?.prompt ?? []);
     expect(retryPrompt).toContain("dynamic_job");
-    expect(retryPrompt).toContain(
-      "The background task was cancelled because the model response ended early.",
-    );
+    expect(retryPrompt).toContain("This call failed before the step running it was interrupted.");
   });
 
   it("hands off a promotesToTask tool that promotes eagerly during normal stream completion", async () => {

@@ -1523,7 +1523,7 @@ describe("models that fail", () => {
         eagerToolExecution: true,
         message: "Look up the weather.",
         model: scriptedModel(({ said }) => {
-          if (said("already started and finished executing") && said("weather")) {
+          if (said("interrupted your previous attempt") && said("weather")) {
             return "It's sunny.";
           }
           attempts += 1;
