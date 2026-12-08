@@ -46,13 +46,7 @@ import type { ControlDelivery } from "#harness/types.js";
 import type { ResponseSubmittedData } from "#protocol/session-events/families/response.js";
 import { matchesRelayedMirror, resolveRelaySubjectCallId } from "#kernel/relay.js";
 import type { SessionEvent } from "#protocol/session-event.js";
-import type {
-  Cause,
-  ErrorInfo,
-  Principal,
-  Usage,
-  UserPart,
-} from "#protocol/session-events/envelope.js";
+import type { Cause, Principal, Usage, UserPart } from "#protocol/session-events/envelope.js";
 import type { TokenUsage } from "#shared/token-usage.js";
 import type { FactOf } from "#protocol/session-events/facts.js";
 import {
@@ -297,37 +291,24 @@ export function settle(view: SessionView, input: { readonly results: readonly Se
 export function discardAttempt(
   view: SessionView,
   input: {
-    readonly error?: ErrorInfo;
     readonly runId: string;
-    readonly ending: "carried" | "retried" | "steered";
+    readonly ending: "retried" | "steered";
     readonly usage?: Usage;
   },
 ): Transition {
   const tables = view.projection.view;
   const ref = { family: "run" as const, id: input.runId };
-  const work =
-    input.ending === "steered"
-      ? closeUnder(tables, ref, "steered")
-      : input.ending === "carried"
-        ? closeUnder(tables, ref, "model-call-retried", { superseded: true })
-        : [];
+  const work = input.ending === "steered" ? closeUnder(tables, ref, "steered") : [];
   if (!isOpen(tables, ref)) return unchanged(view, work);
   const run =
     input.ending === "retried"
       ? { outcome: "abandoned" as const, runId: input.runId, usage: input.usage }
-      : input.ending === "carried"
-        ? {
-            ...(input.error !== undefined && { error: input.error }),
-            outcome: "interrupted" as const,
-            runId: input.runId,
-            usage: input.usage,
-          }
-        : {
-            finishReason: "other",
-            outcome: "completed" as const,
-            runId: input.runId,
-            usage: input.usage,
-          };
+      : {
+          finishReason: "other",
+          outcome: "completed" as const,
+          runId: input.runId,
+          usage: input.usage,
+        };
   return unchanged(view, [...work, ...runSettledFacts(run)]);
 }
 

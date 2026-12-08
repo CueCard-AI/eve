@@ -47,7 +47,6 @@ export interface SettledEagerCall {
 
 export interface SettledEagerWork {
   readonly calls: readonly SettledEagerCall[];
-  readonly hasSignIn: boolean;
 }
 
 export interface EagerInlineCalls {
@@ -214,13 +213,12 @@ export function createEagerInlineCalls(input: {
       const remaining = [...entries.values()];
       entries.clear();
       if (remaining.length === 0) {
-        return { calls: [], hasSignIn: false };
+        return { calls: [] };
       }
       const settled = await Promise.allSettled(remaining.map((entry) => entry.promise));
       const promoted = collectPromoted(settled);
       if (promoted.length > 0) await cancelPromotedTasks(promoted);
       const calls: SettledEagerCall[] = [];
-      let hasSignIn = false;
       for (let i = 0; i < remaining.length; i++) {
         const entry = remaining[i]!;
         const result = settled[i]!;
@@ -257,11 +255,10 @@ export function createEagerInlineCalls(input: {
             });
             continue;
           }
-          if (resolution.outcome.signIn !== undefined) hasSignIn = true;
           calls.push({ call: entry.call, outcome: resolution.outcome });
         }
       }
-      return { calls, hasSignIn };
+      return { calls };
     },
 
     async abort(reason) {

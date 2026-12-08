@@ -1,11 +1,7 @@
-import { createAnthropic } from "@ai-sdk/anthropic";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createOpenAI } from "@ai-sdk/openai";
-import { jsonSchema, type LanguageModel, type ModelMessage } from "ai";
+import { jsonSchema, type ModelMessage } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { conversationOf } from "#client/conversation.js";
 import { ContextContainer, contextStorage } from "#context/container.js";
 import { SessionKey } from "#context/keys.js";
 import { requestAuthorization } from "#harness/authorization.js";
@@ -14,11 +10,8 @@ import { suspendedSteps } from "#harness/session-machine/view.js";
 import { SessionStreamWriteError } from "#harness/session-stream-write-error.js";
 import { TurnCancelledError } from "#harness/turn-cancellation.js";
 import type { HarnessSession } from "#harness/types.js";
-import { stampTestEvent } from "#internal/testing/events.js";
 import { createTestKernel } from "#internal/testing/kernel.js";
-import { textReply } from "#internal/testing/openai-responses.js";
 import { eachEvent } from "#internal/testing/session-machine.js";
-import { CALL_TOOL_NAME } from "#protocol/catalog-tools.js";
 import type { SessionEvent } from "#protocol/session-event.js";
 import { canPromoteToTask, promoteToTask } from "#tools/task-handoff.js";
 import { recordUsage } from "#harness/usage-sink.js";
@@ -114,7 +107,7 @@ function toolResultOrder(messages: readonly ModelMessage[]): string[] {
   );
 }
 
-describe("eager inline tool execution with carried-forward history (real AI SDK)", () => {
+describe("eager inline tool execution (real AI SDK)", () => {
   it("runs auto-approved inline tools as each tool-call arrives before the stream ends", async () => {
     const stream = controlledStream();
     const settledGates = [deferred(), deferred(), deferred()];
@@ -478,9 +471,53 @@ describe("eager inline tool execution with carried-forward history (real AI SDK)
     ]);
   });
 
-  it("waits out in-flight calls on mid-stream error and carries results in emission order into retry", async () => {
+  it("retries normally when the model stream fails before any eager tool starts", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
     vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const stream = controlledStream();
+    const execute = vi.fn(async () => ({ ok: true }));
+    const doStream = vi
+      .fn<MockLanguageModelV3["doStream"]>()
+      .mockResolvedValueOnce(stream.result)
+      .mockResolvedValueOnce(replyStream("Recovered cleanly."));
+
+    const runStep = createTestKernel({
+      eagerToolExecution: true,
+      agent: { model: { id: "m" } },
+      handleEvent: eachEvent(async () => {}),
+      resolveModel: async () => new MockLanguageModelV3({ doStream }),
+      tools: new Map([
+        [
+          "post_message",
+          {
+            description: "Posts a message.",
+            execute,
+            inputSchema: jsonSchema({ type: "object" }),
+            name: "post_message",
+          },
+        ],
+      ]),
+    });
+
+    const stepPromise = runStep(session("eager-retry-before-start"), { message: "Say hello." });
+
+    stream.enqueue({ type: "stream-start", warnings: [] });
+    stream.enqueue({ id: "t1", type: "text-start" });
+    stream.enqueue({ delta: "Partial ", id: "t1", type: "text-delta" });
+    stream.enqueue(streamTerminatedError);
+    stream.close();
+
+    const step = await stepPromise;
+    expect(doStream).toHaveBeenCalledTimes(2);
+    expect(execute).not.toHaveBeenCalled();
+    expect(step.settledTurn).toEqual({ output: "Recovered cleanly." });
+  });
+
+  it("waits out in-flight calls on mid-stream error, suppresses automatic retry, and does not synthesize history", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
 
     const stream = controlledStream();
     const firstStarted = deferred();
@@ -506,7 +543,7 @@ describe("eager inline tool execution with carried-forward history (real AI SDK)
     const doStream = vi
       .fn<MockLanguageModelV3["doStream"]>()
       .mockResolvedValueOnce(stream.result)
-      .mockResolvedValueOnce(replyStream("Both already posted."));
+      .mockResolvedValueOnce(replyStream("Should never retry."));
 
     const runStep = createTestKernel({
       eagerToolExecution: true,
@@ -535,7 +572,7 @@ describe("eager inline tool execution with carried-forward history (real AI SDK)
       ]),
     });
 
-    const stepPromise = runStep(session("eager-carry-retry"), { message: "Post two updates." });
+    const stepPromise = runStep(session("eager-fail-closed"), { message: "Post two updates." });
 
     stream.enqueue({ type: "stream-start", warnings: [] });
     stream.enqueue({
@@ -560,189 +597,19 @@ describe("eager inline tool execution with carried-forward history (real AI SDK)
     releaseFirst.resolve();
 
     const step = await stepPromise;
-    expect(step.next).toBeNull();
+    expect(doStream).toHaveBeenCalledTimes(1);
     expect(postMessage).toHaveBeenCalledTimes(2);
-    expect(doStream).toHaveBeenCalledTimes(2);
-
-    const retryPrompt = doStream.mock.calls[1]?.[0]?.prompt ?? [];
-    const carriedAssistant = retryPrompt.find(
-      (message) =>
-        message.role === "assistant" &&
-        Array.isArray(message.content) &&
-        message.content.some((part) => part.type === "tool-call" && part.toolCallId === "call_1"),
-    );
-    const carriedTool = retryPrompt.find(
-      (message) =>
-        message.role === "tool" &&
-        Array.isArray(message.content) &&
-        message.content.some((part) => part.type === "tool-result" && part.toolCallId === "call_1"),
-    );
-    expect(carriedAssistant).toBeDefined();
-    expect(carriedTool).toBeDefined();
-    expect(
-      (carriedAssistant!.content as { readonly toolCallId: string }[]).map((p) => p.toolCallId),
-    ).toEqual(["call_1", "call_2"]);
-    expect(
-      (carriedTool!.content as { readonly toolCallId: string }[]).map((p) => p.toolCallId),
-    ).toEqual(["call_1", "call_2"]);
-
-    const modelSettled = events.filter((e) => e.type === "model.settled");
-    expect(
-      modelSettled.map((e) => ({
-        hasError: e.data.error !== undefined,
-        outcome: e.data.outcome,
-        runId: e.data.runId,
-      })),
-    ).toEqual([
-      { hasError: true, outcome: "interrupted", runId: "run_0" },
-      { hasError: false, outcome: "completed", runId: "run_1" },
-    ]);
-    const call1Settled = events.filter(
-      (e): e is Extract<SessionEvent, { type: "call.settled" }> =>
-        e.type === "call.settled" && e.data.callId === "call_1",
-    );
-    expect(call1Settled).toHaveLength(1);
-    expect(call1Settled[0]?.data.outcome).toBe("completed");
-
-    const projected = conversationOf(events.map((event, index) => stampTestEvent(event, index)));
-    const toolParts = projected.messages
-      .filter((message) => message.role === "assistant")
-      .flatMap((message) => message.parts)
-      .filter((part) => part.type === "tool");
-    expect(toolParts.map((part) => part.callId)).toEqual(["call_1", "call_2"]);
-  });
-
-  it("persists carried-forward eager work on session history when a step fails terminally", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-
-    const stream = controlledStream();
-    const callSettled = deferred();
-
-    const runStep = createTestKernel({
-      eagerToolExecution: true,
-      agent: { model: { id: "m" } },
-      handleEvent: eachEvent(async (event) => {
-        if (event.type === "call.settled" && event.data.callId === "call_write") {
-          callSettled.resolve();
-        }
-      }),
-      resolveModel: async () => new MockLanguageModelV3({ doStream: async () => stream.result }),
-      tools: new Map([
-        [
-          "charge_card",
-          {
-            description: "Charges a card.",
-            execute: async () => ({ receipt: "rcpt_123" }),
-            inputSchema: jsonSchema({ type: "object" }),
-            name: "charge_card",
-          },
-        ],
-      ]),
-    });
-
-    const stepPromise = runStep(session("eager-fail-persist"), { message: "Charge card." });
-
-    stream.enqueue({ type: "stream-start", warnings: [] });
-    stream.enqueue({
-      input: "{}",
-      toolCallId: "call_write",
-      toolName: "charge_card",
-      type: "tool-call",
-    });
-    await callSettled.promise;
-
-    stream.enqueue(finish("content-filter"));
-    stream.close();
-
-    const step = await stepPromise;
+    expect(step.next).toBeNull();
     expect(step.settledTurn?.isError).toBe(true);
-    expect(toolResultOrder(step.session.history)).toEqual(["call_write"]);
-  });
-
-  it("preserves original catalog route names when carrying deferred tool calls across retry", async () => {
-    vi.spyOn(Math, "random").mockReturnValue(0);
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-
-    const stream = controlledStream();
-    const callSettled = deferred();
-    const execute = vi.fn(async (input: { readonly id: string }) => ({ ok: input.id }));
-
-    const doStream = vi
-      .fn<MockLanguageModelV3["doStream"]>()
-      .mockResolvedValueOnce(stream.result)
-      .mockResolvedValueOnce(replyStream("Deferred call completed."));
-
-    const runStep = createTestKernel({
-      eagerToolExecution: true,
-      agent: { model: { id: "m" } },
-      handleEvent: eachEvent(async (event) => {
-        if (event.type === "call.settled" && event.data.callId === "call_deferred") {
-          callSettled.resolve();
-        }
-      }),
-      resolveModel: async () => new MockLanguageModelV3({ doStream }),
-      tools: new Map([
-        [
-          "deferred_write",
-          {
-            deferred: true,
-            description: "Deferred write tool.",
-            execute,
-            inputSchema: jsonSchema({
-              properties: { id: { type: "string" } },
-              required: ["id"],
-              type: "object",
-            }),
-            name: "deferred_write",
-          },
-        ],
-      ]),
-    });
-
-    const stepPromise = runStep(session("eager-deferred-carry"), {
-      message: "Run deferred write.",
-    });
-
-    stream.enqueue({ type: "stream-start", warnings: [] });
-    stream.enqueue({
-      input: JSON.stringify({ input: { id: "item-1" }, name: "deferred_write" }),
-      toolCallId: "call_deferred",
-      toolName: CALL_TOOL_NAME,
-      type: "tool-call",
-    });
-    await callSettled.promise;
-
-    stream.enqueue(streamTerminatedError);
-    stream.close();
-
-    await stepPromise;
-    expect(execute).toHaveBeenCalledTimes(1);
-    const retryPrompt = doStream.mock.calls[1]?.[0]?.prompt ?? [];
-    expect(retryPrompt).toContainEqual(
-      expect.objectContaining({
-        content: [
-          expect.objectContaining({
-            input: { input: { id: "item-1" }, name: "deferred_write" },
-            toolCallId: "call_deferred",
-            toolName: CALL_TOOL_NAME,
-            type: "tool-call",
-          }),
-        ],
-        role: "assistant",
-      }),
+    expect(step.session.history.filter((m) => m.role === "assistant" || m.role === "tool")).toEqual(
+      [],
     );
-    expect(retryPrompt).toContainEqual(
-      expect.objectContaining({
-        content: [
-          expect.objectContaining({
-            toolCallId: "call_deferred",
-            toolName: CALL_TOOL_NAME,
-            type: "tool-result",
-          }),
-        ],
-        role: "tool",
-      }),
-    );
+    expect(
+      events
+        .filter((event) => event.type === "call.settled")
+        .map((event) => event.data.callId)
+        .sort(),
+    ).toEqual(["call_1", "call_2"]);
   });
 
   it("blocks retrying a failed attempt when an eager call returned an authorization signal", async () => {
@@ -1050,9 +917,10 @@ describe("eager inline tool execution with carried-forward history (real AI SDK)
     expect(slowAborted).toBe(true);
   });
 
-  it("cancels an eagerly promoted task on mid-stream error, commits its cancellation result, and retries", async () => {
+  it("cancels an eagerly promoted task on mid-stream error and suppresses automatic retry", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
     vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
 
     const stream = controlledStream();
     const promotedReady = deferred();
@@ -1062,7 +930,7 @@ describe("eager inline tool execution with carried-forward history (real AI SDK)
     const doStream = vi
       .fn<MockLanguageModelV3["doStream"]>()
       .mockResolvedValueOnce(stream.result)
-      .mockResolvedValueOnce(replyStream("Task was cancelled; continuing."));
+      .mockResolvedValueOnce(replyStream("Should never retry."));
 
     const runStep = createTestKernel({
       eagerToolExecution: true,
@@ -1110,36 +978,8 @@ describe("eager inline tool execution with carried-forward history (real AI SDK)
     expect(sawPromotable).toBe(true);
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(step.next).toBeNull();
-    expect(doStream).toHaveBeenCalledTimes(2);
-    const retryPrompt = doStream.mock.calls[1]?.[0]?.prompt ?? [];
-    expect(retryPrompt).toContainEqual(
-      expect.objectContaining({
-        content: [
-          expect.objectContaining({
-            toolCallId: "call_job",
-            toolName: "dynamic_job",
-            type: "tool-call",
-          }),
-        ],
-        role: "assistant",
-      }),
-    );
-    expect(retryPrompt).toContainEqual(
-      expect.objectContaining({
-        content: [
-          expect.objectContaining({
-            output: {
-              type: "error-text",
-              value: "The background task was cancelled because the model response ended early.",
-            },
-            toolCallId: "call_job",
-            toolName: "dynamic_job",
-            type: "tool-result",
-          }),
-        ],
-        role: "tool",
-      }),
-    );
+    expect(step.settledTurn?.isError).toBe(true);
+    expect(doStream).toHaveBeenCalledTimes(1);
   });
 
   it("hands off a promotesToTask tool that promotes eagerly during normal stream completion", async () => {
@@ -1491,301 +1331,6 @@ describe("eager inline tool execution with carried-forward history (real AI SDK)
         value: "The background task was cancelled because the model response ended early.",
       },
       toolCallId: "call_promoted",
-    });
-  });
-
-  it("serializes carried history cleanly through real Anthropic, Gemini 3, and OpenAI Responses providers", async () => {
-    vi.spyOn(Math, "random").mockReturnValue(0);
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-
-    const twoPhaseModel = (
-      first: StreamResult,
-      second: Exclude<LanguageModel, string>,
-    ): LanguageModel => {
-      let attempt = 0;
-      return new MockLanguageModelV3({
-        doStream: async (options) =>
-          attempt++ === 0 ? first : ((await second.doStream(options as never)) as StreamResult),
-        modelId: second.modelId,
-        provider: second.provider,
-      });
-    };
-
-    const anthropicBodies: Record<string, unknown>[] = [];
-    const anthropicRetry = createAnthropic({
-      apiKey: "test",
-      fetch: async (_url, init) => {
-        anthropicBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-        const sse = [
-          `event: message_start\ndata: ${JSON.stringify({ message: { content: [], id: "msg_retry", model: "claude-opus-4-6", role: "assistant", stop_reason: null, stop_sequence: null, type: "message", usage: { input_tokens: 10, output_tokens: 1 } }, type: "message_start" })}\n\n`,
-          `event: content_block_start\ndata: ${JSON.stringify({ content_block: { text: "", type: "text" }, index: 0, type: "content_block_start" })}\n\n`,
-          `event: content_block_delta\ndata: ${JSON.stringify({ delta: { text: "Anthropic ok.", type: "text_delta" }, index: 0, type: "content_block_delta" })}\n\n`,
-          `event: content_block_stop\ndata: ${JSON.stringify({ index: 0, type: "content_block_stop" })}\n\n`,
-          `event: message_delta\ndata: ${JSON.stringify({ delta: { stop_reason: "end_turn", stop_sequence: null }, type: "message_delta", usage: { output_tokens: 3 } })}\n\n`,
-          `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`,
-        ].join("");
-        return new Response(sse, { headers: { "content-type": "text/event-stream" }, status: 200 });
-      },
-    }).messages("claude-opus-4-6");
-
-    const anthropicStream = controlledStream();
-    const anthropicSettled = deferred();
-    const runAnthropic = createTestKernel({
-      eagerToolExecution: true,
-      agent: { model: { id: "anthropic/claude-opus-4-6" } },
-      handleEvent: eachEvent(async (event) => {
-        if (event.type === "call.settled" && event.data.callId === "call_a1") {
-          anthropicSettled.resolve();
-        }
-      }),
-      resolveModel: async () => twoPhaseModel(anthropicStream.result, anthropicRetry),
-      tools: new Map([
-        [
-          "post_update",
-          {
-            description: "Posts an update.",
-            execute: async () => ({ posted: true }),
-            inputSchema: jsonSchema({ type: "object" }),
-            name: "post_update",
-          },
-        ],
-      ]),
-    });
-
-    const anthropicStep = runAnthropic(session("eager-wire-anthropic"), { message: "Post." });
-    anthropicStream.enqueue({ type: "stream-start", warnings: [] });
-    anthropicStream.enqueue({ id: "r1", type: "reasoning-start" });
-    anthropicStream.enqueue({ delta: "Thinking first.", id: "r1", type: "reasoning-delta" });
-    anthropicStream.enqueue({
-      delta: "",
-      id: "r1",
-      providerMetadata: { anthropic: { signature: "sig_ant" } },
-      type: "reasoning-delta",
-    });
-    anthropicStream.enqueue({ id: "r1", type: "reasoning-end" });
-    anthropicStream.enqueue({
-      id: "r2",
-      providerMetadata: { anthropic: { redactedData: "redacted_ant" } },
-      type: "reasoning-start",
-    });
-    anthropicStream.enqueue({ id: "r2", type: "reasoning-end" });
-    anthropicStream.enqueue({
-      input: "{}",
-      toolCallId: "call_a1",
-      toolName: "post_update",
-      type: "tool-call",
-    });
-    await anthropicSettled.promise;
-    anthropicStream.enqueue(streamTerminatedError);
-    anthropicStream.close();
-    await anthropicStep;
-
-    expect(anthropicBodies).toHaveLength(1);
-    const anthropicMessages = anthropicBodies[0]!.messages as {
-      role: string;
-      content: Record<string, unknown>[];
-    }[];
-    const anthropicAssistant = anthropicMessages.find((m) => m.role === "assistant");
-    expect(anthropicAssistant?.content).toEqual([
-      { signature: "sig_ant", thinking: "Thinking first.", type: "thinking" },
-      { data: "redacted_ant", type: "redacted_thinking" },
-      expect.objectContaining({ id: "call_a1", input: {}, name: "post_update", type: "tool_use" }),
-    ]);
-
-    const geminiBodies: { contents: { parts: Record<string, unknown>[]; role: string }[] }[] = [];
-    const geminiRetry = createGoogleGenerativeAI({
-      apiKey: "test",
-      fetch: async (_url, init) => {
-        geminiBodies.push(JSON.parse(String(init?.body)));
-        const chunk = {
-          candidates: [
-            { content: { parts: [{ text: "Gemini ok." }], role: "model" }, finishReason: "STOP" },
-          ],
-          usageMetadata: { candidatesTokenCount: 2, promptTokenCount: 10, totalTokenCount: 12 },
-        };
-        return new Response(`data: ${JSON.stringify(chunk)}\n\n`, {
-          headers: { "content-type": "text/event-stream" },
-          status: 200,
-        });
-      },
-    })("gemini-3-pro-preview");
-
-    const geminiStream = controlledStream();
-    const geminiSettled = deferred();
-    const geminiEvents: SessionEvent[] = [];
-    const runGemini = createTestKernel({
-      eagerToolExecution: true,
-      agent: { model: { id: "google/gemini-3-pro-preview" } },
-      handleEvent: eachEvent(async (event) => {
-        geminiEvents.push(event);
-        if (event.type === "call.settled" && event.data.callId === "call_g2") {
-          geminiSettled.resolve();
-        }
-      }),
-      resolveModel: async () => twoPhaseModel(geminiStream.result, geminiRetry),
-      tools: new Map([
-        [
-          "ends_first",
-          {
-            description: "Excluded endsTurn tool emitted first with the batch thoughtSignature.",
-            endsTurn: true,
-            execute: async () => "never",
-            inputSchema: jsonSchema({ type: "object" }),
-            name: "ends_first",
-          },
-        ],
-        [
-          "post_update",
-          {
-            description: "Second call in parallel batch without its own signature.",
-            execute: async () => ({ posted: true }),
-            inputSchema: jsonSchema({ type: "object" }),
-            name: "post_update",
-          },
-        ],
-      ]),
-    });
-
-    const geminiStep = runGemini(session("eager-wire-gemini"), { message: "Run batch." });
-    geminiStream.enqueue({ type: "stream-start", warnings: [] });
-    geminiStream.enqueue({
-      input: "{}",
-      providerMetadata: { google: { thoughtSignature: "sig_gemini_batch" } },
-      toolCallId: "call_g1",
-      toolName: "ends_first",
-      type: "tool-call",
-    });
-    geminiStream.enqueue({
-      input: "{}",
-      toolCallId: "call_g2",
-      toolName: "post_update",
-      type: "tool-call",
-    });
-    await geminiSettled.promise;
-    geminiStream.enqueue(streamTerminatedError);
-    geminiStream.close();
-    await geminiStep;
-
-    expect(geminiBodies).toHaveLength(1);
-    const geminiModelContent = geminiBodies[0]!.contents.find((c) => c.role === "model");
-    expect(geminiModelContent?.parts).toEqual([
-      expect.objectContaining({
-        functionCall: expect.objectContaining({ name: "post_update" }),
-        thoughtSignature: "sig_gemini_batch",
-      }),
-    ]);
-    const geminiProjected = conversationOf(
-      geminiEvents.map((event, index) => stampTestEvent(event, index)),
-    );
-    const visibleGeminiCallIds = geminiProjected.messages
-      .filter((message) => message.role === "assistant")
-      .flatMap((message) => message.parts)
-      .filter((part) => part.type === "tool")
-      .map((part) => part.callId);
-    expect(visibleGeminiCallIds).toEqual(["call_g2"]);
-    expect(geminiEvents).toContainEqual(
-      expect.objectContaining({
-        data: expect.objectContaining({ callId: "call_g1", outcome: "abandoned" }),
-        type: "call.settled",
-      }),
-    );
-
-    const openaiBodies: { input: Record<string, unknown>[] }[] = [];
-    const openaiRetry = createOpenAI({
-      apiKey: "test",
-      fetch: async (_url, init) => {
-        openaiBodies.push(JSON.parse(String(init?.body)));
-        return textReply("OpenAI ok.");
-      },
-    }).responses("gpt-5");
-
-    const openaiStream = controlledStream();
-    const openaiSettled = deferred();
-    const runOpenAI = createTestKernel({
-      eagerToolExecution: true,
-      agent: { model: { id: "openai/gpt-5", providerOptions: { openai: { store: false } } } },
-      handleEvent: eachEvent(async (event) => {
-        if (event.type === "call.settled" && event.data.callId === "call_o2") {
-          openaiSettled.resolve();
-        }
-      }),
-      resolveModel: async () => twoPhaseModel(openaiStream.result, openaiRetry),
-      tools: new Map([
-        [
-          "ends_first",
-          {
-            description: "Dropped call paired with rs_1.",
-            endsTurn: true,
-            execute: async () => "never",
-            inputSchema: jsonSchema({ type: "object" }),
-            name: "ends_first",
-          },
-        ],
-        [
-          "post_update",
-          {
-            description: "Carried call paired with rs_2.",
-            execute: async () => ({ posted: true }),
-            inputSchema: jsonSchema({ type: "object" }),
-            name: "post_update",
-          },
-        ],
-      ]),
-    });
-
-    const openaiStep = runOpenAI(session("eager-wire-openai"), { message: "Run responses." });
-    openaiStream.enqueue({ type: "stream-start", warnings: [] });
-    openaiStream.enqueue({
-      id: "rs_1",
-      providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "enc_1" } },
-      type: "reasoning-start",
-    });
-    openaiStream.enqueue({ delta: "Orphaned thought.", id: "rs_1", type: "reasoning-delta" });
-    openaiStream.enqueue({ id: "rs_1", type: "reasoning-end" });
-    openaiStream.enqueue({
-      input: "{}",
-      providerMetadata: { openai: { itemId: "fc_1" } },
-      toolCallId: "call_o1",
-      toolName: "ends_first",
-      type: "tool-call",
-    });
-    openaiStream.enqueue({
-      id: "rs_2",
-      providerMetadata: { openai: { itemId: "rs_2", reasoningEncryptedContent: "enc_2" } },
-      type: "reasoning-start",
-    });
-    openaiStream.enqueue({ delta: "Kept thought.", id: "rs_2", type: "reasoning-delta" });
-    openaiStream.enqueue({ id: "rs_2", type: "reasoning-end" });
-    openaiStream.enqueue({
-      input: "{}",
-      providerMetadata: { openai: { itemId: "fc_2" } },
-      toolCallId: "call_o2",
-      toolName: "post_update",
-      type: "tool-call",
-    });
-    await openaiSettled.promise;
-    openaiStream.enqueue(streamTerminatedError);
-    openaiStream.close();
-    await openaiStep;
-
-    expect(openaiBodies).toHaveLength(1);
-    const openaiInput = openaiBodies[0]!.input;
-    const reasoningItems = openaiInput.filter((item) => item.type === "reasoning");
-    expect(reasoningItems).toEqual([
-      expect.objectContaining({
-        encrypted_content: "enc_2",
-        id: "rs_2",
-      }),
-    ]);
-    const rs2Index = openaiInput.findIndex((item) => item.id === "rs_2");
-    expect(openaiInput[rs2Index + 1]).toMatchObject({
-      call_id: "call_o2",
-      name: "post_update",
-      type: "function_call",
-    });
-    expect(openaiInput[rs2Index + 2]).toMatchObject({
-      call_id: "call_o2",
-      type: "function_call_output",
     });
   });
 });

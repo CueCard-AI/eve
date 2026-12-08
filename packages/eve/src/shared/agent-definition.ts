@@ -242,9 +242,10 @@ export interface AgentExperimentalDefinition {
    * stream fails or ends early. Because execution begins before the finish
    * reason is known, auto-approved inline tool calls emitted before a response
    * ends early (`length`, `content-filter`, or a mid-stream failure) may
-   * already have executed. When an attempt fails mid-stream after an eager call
-   * has started, eve settles in-flight calls and commits their call and result
-   * into history so retries do not repeat completed side effects.
+   * already have executed. When an attempt fails mid-stream before any eager
+   * call has started, eve retries normally; once an eager call has started, eve
+   * settles in-flight calls, cancels any promoted tasks, and suppresses
+   * automatic retries so completed side effects are not repeated.
    *
    * @default false
    */
