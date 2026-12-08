@@ -74,7 +74,7 @@ import { initialSessionProjection, type SessionProjection } from "#protocol/sess
 import type { Cause, ErrorInfo } from "#protocol/session-events/envelope.js";
 import type { ControlSettlement } from "#harness/facts.js";
 import { endSession } from "#harness/session-machine/deliveries.js";
-import { buildDataPublication } from "#harness/session-machine/data.js";
+import { commitDataFact } from "#harness/session-machine/data.js";
 import { SessionStreamWriteError } from "#harness/session-stream-write-error.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
 import { ChannelKey } from "#runtime/sessions/runtime-context-keys.js";
@@ -369,6 +369,14 @@ export function followInterruptedAttempt(
   });
 }
 
+function isDataEmittedLine(line: StoredLine): boolean {
+  return (
+    "facts" in line &&
+    line.facts.length === 1 &&
+    (line.facts[0] as { readonly type?: unknown })?.type === "data.emitted"
+  );
+}
+
 function isOutOfBandLine(line: StoredLine | undefined): boolean {
   return line !== undefined && "facts" in line && line.outOfBand === true;
 }
@@ -460,8 +468,8 @@ export function openSessionEventPublisher(input: {
       if (pendingData === undefined || pendingData.length === 0) return;
       const queued = pendingData.splice(0);
       if (currentView(ctx).session.status === "ended") return;
-      for (const dataIntent of queued) {
-        await emit(buildDataPublication(dataIntent));
+      for (const { data, scope } of queued) {
+        await emit(commitDataFact(data, scope));
       }
     },
   });
@@ -487,6 +495,22 @@ export function openSessionEventPublisher(input: {
           position,
           eventsOfLine(earlier.line, position, lineAt),
         );
+        if (!isDataEmittedLine(earlier.line)) {
+          while (
+            orphaned[0] !== undefined &&
+            orphaned[0].position === nextLinePosition(ctx) &&
+            isDataEmittedLine(orphaned[0].line)
+          ) {
+            const trailing = orphaned.shift()!;
+            const trailingAt = "facts" in trailing.line ? trailing.line.at : at;
+            recordPublishedLine(
+              ctx,
+              trailing.line,
+              trailing.position,
+              eventsOfLine(trailing.line, trailing.position, trailingAt),
+            );
+          }
+        }
         continue;
       }
       await writer.write(bytes).catch((error: unknown) => {
@@ -507,6 +531,7 @@ export function openSessionEventPublisher(input: {
   const drain = async (): Promise<void> => {
     await publicationTail;
     await dispatcher.settle();
+    await publicationTail;
   };
   let publicationTail: Promise<unknown> = Promise.resolve();
   emit = (publication: SessionPublication): Promise<readonly WrittenEvent[]> => {
@@ -602,6 +627,7 @@ function createSessionEventDispatcher(input: {
       saveChannelState();
     },
     async settle() {
+      await reacting;
       if (await background.settle()) saveChannelState();
     },
     close: background.close,

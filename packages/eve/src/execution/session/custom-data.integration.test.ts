@@ -1,4 +1,3 @@
-// @linux-only: in-process session host; compiled from memory
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -121,13 +120,8 @@ describe("custom data events integration", () => {
         }),
         name: "custom-data-agent",
       },
-      modules: [
-        {
-          loadNamespace: async () => ({ default: investigate }),
-          logicalPath: "tools/investigate.ts",
-        },
-        { loadNamespace: async () => ({ default: titleHook }), logicalPath: "hooks/title.ts" },
-      ],
+      hooks: { title: titleHook },
+      tools: { investigate },
     });
 
     await test.run(async () => {
@@ -351,12 +345,7 @@ describe("custom data events integration", () => {
         }),
         name: "custom-data-ended-hook-agent",
       },
-      modules: [
-        {
-          loadNamespace: async () => ({ default: endedChannel }),
-          logicalPath: "channels/custom-ended.ts",
-        },
-      ],
+      channels: { "custom-ended": endedChannel },
     });
 
     await test.run(async () => {
@@ -392,6 +381,68 @@ describe("custom data events integration", () => {
           await runtime.getEventStream(delivery.sessionId, { follow: false }),
         );
         expect(replayEvents.at(-1)?.type).toBe("session.ended");
+      } finally {
+        unregisterRuntime();
+        await runtime.dispose();
+      }
+    });
+  });
+
+  it("defers sessions.emitData() on a prewarmed unstarted session until session.started lands", async () => {
+    const model = markMockModel(
+      new MockLanguageModelV4({
+        doStream: async () => textStreamResult("Hello!"),
+      }),
+    );
+
+    const test = await createTestRuntime({
+      agent: {
+        definition: defineAgent({
+          model: defineDynamic(() => ({ model, modelContextWindowTokens: 200_000 })),
+        }),
+        name: "custom-data-prewarmed-agent",
+      },
+    });
+
+    await test.run(async () => {
+      const runtime = createTestInProcessRuntime({
+        compiledArtifactsSource: createBundledRuntimeCompiledArtifactsSource(),
+      });
+      const unregisterRuntime = registerInProcessRuntime(runtime);
+      try {
+        const channelAddress = createChannelAddress({
+          adapter: { kind: "http" },
+          channelName: "http",
+          continuationToken: "custom-data-prewarmed",
+          runtime,
+        });
+
+        const prewarmed = await channelAddress.create({ auth: null });
+        await sessions.emitData(
+          prewarmed.session.id,
+          "session-title",
+          { title: "Prewarmed title" },
+          { id: "current" },
+        );
+
+        const delivery = await channelAddress.send("First message", { auth: null });
+        await delivery.result();
+
+        let replayEvents: SessionStreamEvent[] = [];
+        await vi.waitFor(async () => {
+          replayEvents = await readAllEvents(
+            await runtime.getEventStream(prewarmed.session.id, { follow: false }),
+          );
+          expect(latestData(foldEvents(emptySessionView(), replayEvents), "session-title")).toEqual(
+            { title: "Prewarmed title" },
+          );
+        });
+        expect(replayEvents[0]?.type).toBe("session.started");
+        expect(
+          await checkViolations(
+            await runtime.getLineStream(prewarmed.session.id, { follow: false }),
+          ),
+        ).toEqual([]);
       } finally {
         unregisterRuntime();
         await runtime.dispose();
@@ -448,9 +499,11 @@ describe("custom data events integration", () => {
         sessionId: runId,
         command: {
           kind: "emit-data",
-          dataKind: "session-title",
-          value: { title: "World mid-turn" },
-          id: "current",
+          data: {
+            kind: "session-title",
+            value: { title: "World mid-turn" },
+            id: "current",
+          },
         },
       });
       expect(emitResult).toMatchObject({ status: "accepted", sessionId: runId });
@@ -502,9 +555,11 @@ describe("custom data events integration", () => {
         sessionId: runId,
         command: {
           kind: "emit-data",
-          dataKind: "session-title",
-          value: { title: "After close" },
-          id: "current",
+          data: {
+            kind: "session-title",
+            value: { title: "After close" },
+            id: "current",
+          },
         },
       });
       expect(lateResult).toEqual({ status: "no_active_session" });

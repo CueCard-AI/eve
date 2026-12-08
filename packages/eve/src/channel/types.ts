@@ -197,9 +197,7 @@ export type SessionCommand =
   | ({ readonly kind: "reset"; readonly reason?: string } & SessionControlIdentity)
   | {
       readonly kind: "emit-data";
-      readonly dataKind: string;
-      readonly value: import("#protocol/session-events/envelope.js").JsonValue;
-      readonly id?: string;
+      readonly data: import("#protocol/session-events/families/data.js").DataEmittedData;
     };
 
 export interface SessionControlIdentity {

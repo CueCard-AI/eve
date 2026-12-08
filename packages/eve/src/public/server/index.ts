@@ -1,7 +1,12 @@
 import { StreamDelivery } from "#client/delivery.js";
 import { deliveryEvents } from "#client/delivery-events.js";
 import { SessionNotActiveError } from "#channel/session-not-active-error.js";
-import { controlCommand, type SessionControlOptions } from "#channel/types.js";
+import {
+  controlCommand,
+  type SessionCommand,
+  type SessionCommandResult,
+  type SessionControlOptions,
+} from "#channel/types.js";
 import { installedInProcessRuntime } from "#execution/hosts.js";
 import { readSessionEventHistory, streamSessionEvents } from "#execution/session-event-stream.js";
 import { prewarmWorkflowSession } from "#execution/session-prewarm.js";
@@ -9,11 +14,13 @@ import {
   assertFollowableSession,
   dispatchWorkflowSessionCommand,
 } from "#execution/workflow-runtime.js";
-import { buildDataPublication } from "#harness/session-machine/data.js";
 import { getWorld } from "#internal/workflow/runtime.js";
 import type { PrewarmSessionResult } from "#protocol/prewarm-session.js";
 import type { JsonValue } from "#protocol/session-events/envelope.js";
-import type { EmitDataOptions } from "#protocol/session-events/families/data.js";
+import {
+  validateCustomDataPayload,
+  type EmitDataOptions,
+} from "#protocol/session-events/families/data.js";
 import type { Delivery } from "#shared/delivery.js";
 import type { SessionReader } from "#shared/session.js";
 
@@ -34,6 +41,16 @@ async function resolveCurrentPrewarmDeploymentId(): Promise<string | undefined> 
   const world = await getWorld();
   if (world.capabilities?.deploymentAffinity !== true) return undefined;
   return (await world.getDeploymentId?.())?.trim() || undefined;
+}
+
+async function dispatchSession<TCommand extends SessionCommand>(
+  sessionId: string,
+  command: TCommand,
+): Promise<SessionCommandResult<TCommand>> {
+  const inProcess = installedInProcessRuntime();
+  return inProcess !== undefined
+    ? await inProcess.dispatchSession({ command, sessionId })
+    : await dispatchWorkflowSessionCommand({ command, sessionId });
 }
 
 /**
@@ -68,11 +85,7 @@ export const sessions = {
    */
   async end(sessionId: string, options?: SessionEndOptions): Promise<Delivery> {
     const command = controlCommand({ kind: "reset", reason: options?.reason }, options);
-    const inProcess = installedInProcessRuntime();
-    const result =
-      inProcess !== undefined
-        ? await inProcess.dispatchSession({ command, sessionId })
-        : await dispatchWorkflowSessionCommand({ command, sessionId });
+    const result = await dispatchSession(sessionId, command);
     if (result.status !== "reset") {
       throw new SessionNotActiveError();
     }
@@ -111,18 +124,8 @@ export const sessions = {
     value: JsonValue,
     options?: SessionEmitDataOptions,
   ): Promise<void> {
-    buildDataPublication({ kind, value, options });
-    const command = {
-      kind: "emit-data" as const,
-      dataKind: kind,
-      value,
-      ...(options?.id !== undefined && { id: options.id }),
-    };
-    const inProcess = installedInProcessRuntime();
-    const result =
-      inProcess !== undefined
-        ? await inProcess.dispatchSession({ command, sessionId })
-        : await dispatchWorkflowSessionCommand({ command, sessionId });
+    const data = validateCustomDataPayload(kind, value, options);
+    const result = await dispatchSession(sessionId, { kind: "emit-data", data });
     if (result.status !== "accepted") {
       throw new SessionNotActiveError();
     }

@@ -200,7 +200,7 @@ export function useEveAgent<TData extends AppDataMap = AppDataMap>(
 
   const store = storeRef.current;
   store.setCallbacks({
-    onData: options.onData as SessionStoreCallbacks["onData"],
+    onData: options.onData,
     onError: options.onError,
     onEvent: options.onEvent,
     onFinish: options.onFinish,

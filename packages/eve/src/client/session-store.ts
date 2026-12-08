@@ -1,3 +1,4 @@
+import type { AppDataMap } from "#protocol/session-projection/public-view.js";
 import type { SessionStreamEvent } from "#protocol/session-event.js";
 import { throwIfAborted } from "#client/abort-signal.js";
 import { Client } from "#client/client.js";
@@ -134,8 +135,13 @@ export class SessionStore {
     };
   }
 
-  setCallbacks(callbacks: SessionStoreCallbacks): void {
-    this.#callbacks = callbacks;
+  setCallbacks<TData extends AppDataMap = AppDataMap>(
+    callbacks: SessionStoreCallbacks<TData>,
+  ): void {
+    this.#callbacks = {
+      ...callbacks,
+      onData: callbacks.onData as SessionStoreCallbacks["onData"],
+    };
   }
 
   subscribe(callback: () => void): () => void {

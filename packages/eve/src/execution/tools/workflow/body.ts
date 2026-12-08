@@ -279,7 +279,7 @@ export function createSharedContext(
     emitData: () =>
       unavailable(
         "emitData()",
-        'pass ctx directly to a "use step" helper or call sessions.emitData()',
+        'call sessions.emitData(ctx.session.id, ...) from a "use step" helper',
       ),
     channel: workflowToolChannel(input.agentContext),
     toolName: input.toolName,

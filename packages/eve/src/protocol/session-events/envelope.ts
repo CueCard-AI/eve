@@ -111,9 +111,9 @@ export const MAX_SESSION_LINE_BYTES = 8 * 1024 * 1024;
 export class SessionLineTooLargeError extends Error {
   readonly bytes: number;
 
-  constructor(bytes: number) {
+  constructor(bytes: number, limit: number = MAX_SESSION_LINE_BYTES) {
     super(
-      `Session commit is ${bytes} bytes; the limit is ${MAX_SESSION_LINE_BYTES}. ` +
+      `Session commit is ${bytes} bytes; the limit is ${limit}. ` +
         "A commit cannot be split. Reduce inline content or use a supported value reference.",
     );
     this.name = "SessionLineTooLargeError";

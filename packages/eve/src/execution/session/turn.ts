@@ -98,6 +98,9 @@ export interface SessionExecutionInput {
   readonly inbox: SessionInboxReader;
   readonly queue: SessionInputQueue;
   readonly sessionId: string;
+  readonly emitData?: (
+    data: import("#protocol/session-events/families/data.js").DataEmittedData,
+  ) => Promise<void>;
 }
 
 export class SessionExecution {

@@ -45,6 +45,7 @@ export function createToolExecuteWithAuth<TInput>(input: ToolExecuteWithAuthInpu
     const base = buildBaseToolContext({ options, toolName: input.scope });
     const store = contextStorage.getStore();
     const handleEvent = store?.get(HandleEventKey);
+    let settled = false;
     const ctx: ToolContext = {
       ...base,
       messages: options.messages,
@@ -55,6 +56,11 @@ export function createToolExecuteWithAuth<TInput>(input: ToolExecuteWithAuthInpu
       getToken: auth.getToken,
       requireAuth: auth.requireAuth,
       emitData: (kind: string, value: JsonValue, emitOptions?: EmitDataOptions) => {
+        if (settled) {
+          throw new Error(
+            `Tool "${input.scope}" called ctx.emitData() after its execution settled. Await the work that calls it before returning.`,
+          );
+        }
         const turnId = emitOptions?.scope === "session" ? undefined : base.session.turn?.id;
         const publication = buildDataPublication({
           kind,
@@ -71,7 +77,19 @@ export function createToolExecuteWithAuth<TInput>(input: ToolExecuteWithAuthInpu
       }),
     };
     return auth.run(() => {
-      return input.execute(toolInput, ctx);
+      try {
+        const result = input.execute(toolInput, ctx);
+        if (result instanceof Promise) {
+          return result.finally(() => {
+            settled = true;
+          });
+        }
+        settled = true;
+        return result;
+      } catch (error) {
+        settled = true;
+        throw error;
+      }
     });
   };
 }

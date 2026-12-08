@@ -88,6 +88,7 @@ export function assistantMessages(
 
   for (const row of view.data ?? []) {
     if (!shows(row.turnId)) continue;
+    if (abandonedRun(row.runId)) continue;
     place(row.turnId, {
       at: row.introducedAt,
       part: {

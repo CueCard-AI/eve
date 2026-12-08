@@ -249,46 +249,43 @@ function foldFact(
       const { id, kind, value } = fact.data;
       if (typeof kind !== "string" || kind.length === 0) return;
       const scope = fact.scope;
-      const turnId = scope?.turnId;
-      const taskId = scope?.taskId;
-      const runId = scope?.runId;
-      const changeId = scope?.changeId;
       const existingData = view.data ?? [];
-      if (id !== undefined) {
-        const existingIndex = existingData.findIndex(
-          (row) => row.kind === kind && row.id === id && row.turnId === turnId,
-        );
-        if (existingIndex !== -1) {
-          const existing = existingData[existingIndex]!;
-          const next = [...existingData];
-          next[existingIndex] = {
-            ...existing,
-            ...(taskId !== undefined && { taskId }),
-            ...(runId !== undefined && { runId }),
-            ...(changeId !== undefined && { changeId }),
-            updatedAt: at.position,
-            updatedAtTime: at.at,
-            value,
-          };
-          view.data = next;
-          return;
-        }
-      }
-      view.data = [
-        ...existingData,
-        {
-          ...introduced,
-          ...(id !== undefined && { id }),
-          kind,
-          ...(turnId !== undefined && { turnId }),
-          ...(taskId !== undefined && { taskId }),
-          ...(runId !== undefined && { runId }),
-          ...(changeId !== undefined && { changeId }),
-          updatedAt: at.position,
-          updatedAtTime: at.at,
-          value,
-        },
-      ];
+      const index =
+        id === undefined
+          ? -1
+          : existingData.findIndex(
+              (row) => row.kind === kind && row.id === id && row.turnId === scope?.turnId,
+            );
+      const base =
+        index === -1
+          ? {
+              ...introduced,
+              ...(id !== undefined && { id }),
+              kind,
+              ...(scope?.turnId !== undefined && { turnId: scope.turnId }),
+            }
+          : {
+              introducedAt: existingData[index]!.introducedAt,
+              startedAt: existingData[index]!.startedAt,
+              ...(existingData[index]!.id !== undefined && { id: existingData[index]!.id }),
+              kind: existingData[index]!.kind,
+              ...(existingData[index]!.turnId !== undefined && {
+                turnId: existingData[index]!.turnId,
+              }),
+            };
+      const row = {
+        ...base,
+        ...(scope?.taskId !== undefined && { taskId: scope.taskId }),
+        ...(scope?.runId !== undefined && { runId: scope.runId }),
+        ...(scope?.changeId !== undefined && { changeId: scope.changeId }),
+        updatedAt: at.position,
+        updatedAtTime: at.at,
+        value,
+      };
+      const next = [...existingData];
+      if (index === -1) next.push(row);
+      else next[index] = row;
+      view.data = next;
       return;
     }
     case "usage.recorded": {
@@ -627,12 +624,24 @@ function prune(view: MutableView, keep: FoldOptions["keep"]): void {
   }
   const dataRows = view.data ?? [];
   if (dataRows.length > 0) {
-    view.data = dataRows.filter((row) => {
-      const size = JSON.stringify(row.value)?.length ?? 0;
+    const kept = dataRows.filter((row) => {
+      const size =
+        row.kind.length + (row.id?.length ?? 0) + (JSON.stringify(row.value)?.length ?? 0);
       if (size > MAX_KEPT_VALUE_LENGTH) return false;
       if (row.turnId !== undefined) return turns.has(row.turnId);
       return row.id !== undefined;
     });
+    const sessionRows = kept.filter((row) => row.turnId === undefined);
+    if (sessionRows.length > MAX_KEPT_SESSION_DATA_ROWS) {
+      const retainedSession = new Set(
+        [...sessionRows]
+          .sort((a, b) => a.updatedAt - b.updatedAt)
+          .slice(-MAX_KEPT_SESSION_DATA_ROWS),
+      );
+      view.data = kept.filter((row) => row.turnId !== undefined || retainedSession.has(row));
+    } else {
+      view.data = kept;
+    }
   }
 }
 
@@ -648,6 +657,7 @@ function liveTurns(view: SessionView): ReadonlySet<string> {
 }
 
 const MAX_KEPT_VALUE_LENGTH = 16_384;
+const MAX_KEPT_SESSION_DATA_ROWS = 64;
 
 function withholdLarge(view: MutableView, row: SessionView["calls"][string]): void {
   const size = (value: unknown) => (value === undefined ? 0 : (JSON.stringify(value)?.length ?? 0));

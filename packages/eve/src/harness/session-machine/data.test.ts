@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { conversationOf } from "#client/conversation.js";
-import { decodeSessionInboxPayload } from "#execution/session-inbox/protocol.js";
 import { buildDataPublication } from "#harness/session-machine/data.js";
 import { SESSION_PROJECTION_STATE_KEY, storedProjection } from "#harness/session-machine/view.js";
 import { createStreamChecker } from "#protocol/session-events/checker.js";
@@ -42,35 +41,13 @@ describe("custom data events", () => {
     );
     expect(() =>
       buildDataPublication({ kind: "title", value: "x".repeat(1024 * 1024 + 16) }),
+    ).toThrow(new RegExp(`limit is ${1024 * 1024}\\.`));
+    expect(() =>
+      buildDataPublication({ kind: "x".repeat(1024 * 1024), value: { ok: true } }),
     ).toThrow(SessionLineTooLargeError);
   });
 
-  it("emits schema-valid CommitLine records that pass the stream checker", () => {
-    const sessionScoped = buildDataPublication({
-      kind: "session-title",
-      value: { title: "Hello" },
-      options: { id: "current" },
-    });
-    const turnScoped = buildDataPublication({
-      kind: "investigation-status",
-      value: { phase: "scanning" },
-      options: { id: "status" },
-      scope: { turnId: "turn_0" },
-    });
-
-    const lines = [
-      ...linesOf([{ type: "session.started", data: {} }], AT),
-      ...linesOf(eventsOf(sessionScoped), AT),
-      ...linesOf(eventsOf(turnScoped), AT),
-    ];
-
-    const checker = createStreamChecker({ validate: schemaViolation });
-    lines.forEach((line, position) => {
-      expect(checker.check(line, position)).toEqual([]);
-    });
-  });
-
-  it("reconciles id-keyed durable data latest-wins and projects turn-scoped data inline into messages", () => {
+  it("reconciles id-keyed durable data latest-wins, passes stream checks, and filters abandoned runs from messages", () => {
     const turnScope = { turnId: "turn_0" };
     const runScope = { runId: "run_0", turnId: "turn_0" };
     const rawLines = [
@@ -165,6 +142,11 @@ describe("custom data events", () => {
       ),
     ];
 
+    const checker = createStreamChecker({ validate: schemaViolation });
+    rawLines.forEach((line, index) => {
+      expect(checker.check(line, index)).toEqual([]);
+    });
+
     const streamEvents: SessionStreamEvent[] = rawLines.flatMap((line, index) =>
       eventsOfLine(line, index, AT),
     );
@@ -193,6 +175,56 @@ describe("custom data events", () => {
         type: "data",
         value: { text: "Checked 3 files." },
       },
+    ]);
+
+    const abandonedLines = [
+      ...linesOf(
+        [
+          { type: "session.started", data: {} },
+          { type: "delivery.admitted", data: { deliveryId: "d_0" } },
+          {
+            type: "turn.started",
+            scope: turnScope,
+            data: { cause: { deliveryId: "d_0" }, follows: null, turnId: "turn_0" },
+          },
+          {
+            type: "delivery.consumed",
+            data: { deliveryId: "d_0", parts: [{ kind: "text", text: "Hi" }], turnId: "turn_0" },
+          },
+          {
+            type: "model.requested",
+            scope: { runId: "run_abandoned", turnId: "turn_0" },
+            data: { owner: turnScope, runId: "run_abandoned" },
+          },
+          {
+            type: "data.emitted",
+            scope: { runId: "run_abandoned", turnId: "turn_0" },
+            data: { kind: "preamble", value: { text: "Stale retry" } },
+          },
+          {
+            type: "model.settled",
+            scope: { runId: "run_abandoned", turnId: "turn_0" },
+            data: { outcome: "abandoned", runId: "run_abandoned" },
+          },
+          {
+            type: "model.requested",
+            scope: { runId: "run_kept", turnId: "turn_0" },
+            data: { owner: turnScope, runId: "run_kept" },
+          },
+          {
+            type: "data.emitted",
+            scope: { runId: "run_kept", turnId: "turn_0" },
+            data: { kind: "preamble", value: { text: "Kept run" } },
+          },
+        ],
+        AT,
+      ),
+    ];
+    const abandonedAssistant = conversationOf(
+      abandonedLines.flatMap((line, index) => eventsOfLine(line, index, AT)),
+    ).messages.find((message) => message.role === "assistant");
+    expect(abandonedAssistant?.parts.filter((part) => part.type === "data")).toEqual([
+      { kind: "preamble", stepIndex: 1, type: "data", value: { text: "Kept run" } },
     ]);
   });
 
@@ -289,23 +321,20 @@ describe("custom data events", () => {
       { id: "current", kind: "session-title", turnId: undefined },
       { id: "p1", kind: "preamble", turnId: "turn_1" },
     ]);
-  });
 
-  it("validates emit-data session inbox payloads", () => {
-    expect(
-      decodeSessionInboxPayload({
-        dataKind: "session-title",
-        kind: "emit-data",
-        value: { title: "Hi" },
-      }),
-    ).toMatchObject({ dataKind: "session-title", kind: "emit-data" });
-
-    expect(() =>
-      decodeSessionInboxPayload({
-        dataKind: "   ",
-        kind: "emit-data",
-        value: { title: "Hi" },
-      }),
-    ).toThrow(/dataKind/);
+    for (let i = 0; i < 80; i += 1) {
+      foldLine(
+        view,
+        {
+          at: AT,
+          facts: [{ type: "data.emitted", data: { id: `k_${i}`, kind: "tag", value: i } }],
+        },
+        lines.length + i,
+        { retention: "operational" },
+      );
+    }
+    const retainedSessionRows = view.data.filter((row) => row.turnId === undefined);
+    expect(retainedSessionRows).toHaveLength(65);
+    expect(retainedSessionRows.at(-1)?.id).toBe("k_79");
   });
 });

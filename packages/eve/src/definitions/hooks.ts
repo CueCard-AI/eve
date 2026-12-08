@@ -8,11 +8,11 @@ import {
   ChannelDeliveryKey,
   ChannelInstrumentationKey,
   PendingDataPublicationsKey,
-  type PendingDataIntent,
 } from "#context/keys.js";
 import type { JsonValue, Scope } from "#protocol/session-events/envelope.js";
 import {
   validateCustomDataPayload,
+  type DataEmittedData,
   type EmitDataOptions,
 } from "#protocol/session-events/families/data.js";
 import { normalizeMessage } from "#harness/messages.js";
@@ -122,7 +122,7 @@ async function runHandler(call: {
     sessionId,
   });
   const requested: Command[] = [];
-  const emittedData: PendingDataIntent[] = [];
+  const emittedData: { readonly data: DataEmittedData; readonly scope?: Scope }[] = [];
   const assertOpen = (method: string): void => {
     if (!settled) return;
     throw new Error(
@@ -132,23 +132,29 @@ async function runHandler(call: {
   const emitData = (kind: string, value: JsonValue, options?: EmitDataOptions): void => {
     assertOpen("emitData");
     if (call.event.type === "session.ended") return;
-    const validated = validateCustomDataPayload(kind, value, options);
+    const data = validateCustomDataPayload(kind, value, options);
     const isSessionLevelEvent =
       call.event.type.startsWith("delivery.") || call.event.type.startsWith("session.");
     let scope: Scope | undefined;
     if (options?.scope !== "session" && (!isSessionLevelEvent || options?.scope === "turn")) {
       const eventScope: Scope | undefined =
         "scope" in call.event && call.event.scope !== undefined ? call.event.scope : undefined;
+      const latestTurnId = call.view.session.latestTurnId;
+      const openTurnId =
+        latestTurnId !== undefined && call.view.turns[latestTurnId]?.status === "running"
+          ? latestTurnId
+          : undefined;
       const turnId =
         call.event.type === "turn.started" ||
         call.event.type === "turn.paused" ||
         call.event.type === "turn.settled" ||
-        call.event.type === "delivery.consumed"
+        call.event.type === "delivery.consumed" ||
+        call.event.type === "delivery.settled"
           ? (call.event.data as { readonly turnId?: string }).turnId
-          : undefined;
+          : openTurnId;
       scope = eventScope ?? (turnId !== undefined ? { turnId } : undefined);
     }
-    emittedData.push({ kind: validated.kind, value: validated.value, options, scope });
+    emittedData.push({ data, scope });
   };
   const cancel = (reason?: string): void => {
     assertOpen("cancel");

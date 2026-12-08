@@ -78,7 +78,7 @@ function sessionSteps() {
         buildOutOfBandDataLineBytes({
           kind,
           value,
-          ...(id !== undefined && { options: { id } }),
+          ...(id !== undefined && { id }),
         }),
       );
     },

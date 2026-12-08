@@ -4,9 +4,11 @@ import type { SessionReader } from "#shared/session.js";
 import type { Delivery } from "#shared/delivery.js";
 import { commandDelivery } from "#channel/delivery.js";
 import { SessionNotActiveError } from "#channel/session-not-active-error.js";
-import { buildDataPublication } from "#harness/session-machine/data.js";
 import type { JsonValue } from "#protocol/session-events/envelope.js";
-import type { EmitDataOptions } from "#protocol/session-events/families/data.js";
+import {
+  validateCustomDataPayload,
+  type EmitDataOptions,
+} from "#protocol/session-events/families/data.js";
 import type { SessionStreamEvent } from "#protocol/session-event.js";
 import type { PrewarmSessionResult } from "#protocol/prewarm-session.js";
 import type { ContextAccessor } from "#context/key.js";
@@ -291,14 +293,9 @@ export function createSession(
       return commandDelivery(runtime, result, command.deliveryId, { follow: false });
     },
     async emitData(kind: string, value: JsonValue, options?: Pick<EmitDataOptions, "id">) {
-      buildDataPublication({ kind, value, options });
+      const data = validateCustomDataPayload(kind, value, options);
       const result = await runtime.dispatchSession({
-        command: {
-          kind: "emit-data",
-          dataKind: kind,
-          value,
-          ...(options?.id !== undefined && { id: options.id }),
-        },
+        command: { kind: "emit-data", data },
         sessionId: id,
       });
       if (result.status !== "accepted") {

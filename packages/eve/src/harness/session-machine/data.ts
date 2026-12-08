@@ -8,6 +8,7 @@ import {
 import {
   validateCustomDataPayload,
   type DataEmitted,
+  type DataEmittedData,
   type EmitDataOptions,
 } from "#protocol/session-events/families/data.js";
 import { commitOf } from "./commit.js";
@@ -19,38 +20,33 @@ export interface CustomDataPublication {
   readonly scope?: Scope;
 }
 
-function normalizeScope(scope: Scope | undefined): Scope | undefined {
-  if (scope === undefined) return undefined;
-  const normalized: {
-    turnId?: string;
-    taskId?: string;
-    runId?: string;
-    changeId?: string;
-  } = {};
-  if (scope.turnId !== undefined) normalized.turnId = scope.turnId;
-  if (scope.taskId !== undefined) normalized.taskId = scope.taskId;
-  if (scope.runId !== undefined) normalized.runId = scope.runId;
-  if (scope.changeId !== undefined) normalized.changeId = scope.changeId;
-  return Object.keys(normalized).length === 0 ? undefined : normalized;
-}
-
-export function buildDataPublication(input: CustomDataPublication): SessionPublication {
-  const data = validateCustomDataPayload(input.kind, input.value, input.options);
-  const scope = normalizeScope(input.scope);
+export function commitDataFact(data: DataEmittedData, scope?: Scope): SessionPublication {
+  const normalizedScope = scope !== undefined && Object.keys(scope).length > 0 ? scope : undefined;
   return commitOf([
     {
       type: "data.emitted",
-      ...(scope !== undefined && { scope }),
+      ...(normalizedScope !== undefined && { scope: normalizedScope }),
       data,
     },
   ]);
 }
 
+export function buildDataPublication(input: CustomDataPublication): SessionPublication {
+  return commitDataFact(
+    validateCustomDataPayload(input.kind, input.value, input.options),
+    input.scope,
+  );
+}
+
 export function buildOutOfBandDataLineBytes(
-  input: Pick<CustomDataPublication, "kind" | "value" | "options">,
+  input: DataEmittedData,
   at: string = new Date().toISOString(),
 ): Uint8Array {
-  const data = validateCustomDataPayload(input.kind, input.value, input.options);
+  const data = validateCustomDataPayload(
+    input.kind,
+    input.value,
+    input.id === undefined ? undefined : { id: input.id },
+  );
   const line: CommitLine<DataEmitted> = {
     at,
     facts: [{ type: "data.emitted", data }],

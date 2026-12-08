@@ -127,13 +127,16 @@ export function createInProcessHost(
     if (identified.kind === "emit-data") {
       const owner = inboxes.holder(token);
       if (owner === undefined) return inactiveCommandResult(identified);
-      if ((await lines.tail(owner)) >= 0) {
-        const bytes = buildOutOfBandDataLineBytes({
-          kind: identified.dataKind,
-          value: identified.value,
-          options: identified.id === undefined ? undefined : { id: identified.id },
-        });
-        return lines.append(owner, bytes)
+      let tail = -1;
+      try {
+        tail = await lines.tail(owner);
+      } catch (error) {
+        if ((error as { readonly name?: unknown })?.name === "StreamExpiredError") {
+          return inactiveCommandResult(identified);
+        }
+      }
+      if (tail >= 0) {
+        return lines.append(owner, buildOutOfBandDataLineBytes(identified.data))
           ? activeCommandResult(identified, owner)
           : inactiveCommandResult(identified);
       }

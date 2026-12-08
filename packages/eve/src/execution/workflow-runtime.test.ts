@@ -1593,9 +1593,11 @@ describe("dispatchWorkflowSessionCommand#emit-data", () => {
       sessionId: "wrun_session-1",
       command: {
         kind: "emit-data",
-        dataKind: "session-title",
-        value: { title: "Instant title" },
-        id: "current",
+        data: {
+          kind: "session-title",
+          value: { title: "Instant title" },
+          id: "current",
+        },
       },
     });
 
@@ -1637,8 +1639,10 @@ describe("dispatchWorkflowSessionCommand#emit-data", () => {
         sessionId: "wrun_session-new",
         command: {
           kind: "emit-data",
-          dataKind: "session-title",
-          value: { title: "Early title" },
+          data: {
+            kind: "session-title",
+            value: { title: "Early title" },
+          },
         },
       });
 
@@ -1658,8 +1662,10 @@ describe("dispatchWorkflowSessionCommand#emit-data", () => {
       sessionId: "wrun_session-ended",
       command: {
         kind: "emit-data",
-        dataKind: "session-title",
-        value: { title: "Late title" },
+        data: {
+          kind: "session-title",
+          value: { title: "Late title" },
+        },
       },
     });
 
@@ -1693,8 +1699,10 @@ describe("dispatchWorkflowSessionCommand#emit-data", () => {
         sessionId: "wrun_session-ending",
         command: {
           kind: "emit-data",
-          dataKind: "session-title",
-          value: { title: "After session.ended" },
+          data: {
+            kind: "session-title",
+            value: { title: "After session.ended" },
+          },
         },
       }),
     );

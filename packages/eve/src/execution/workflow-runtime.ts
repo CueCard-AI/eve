@@ -472,23 +472,19 @@ function defaultSessionStreamName(sessionId: string): string {
   return `${sessionId.replace("wrun_", "strm_")}_user`;
 }
 
-function isStreamMissingError(error: unknown): boolean {
+function streamErrorStatus(error: unknown): number | undefined {
   for (const candidate of walkCauseChain(error)) {
-    if (StreamError.is(candidate) && candidate.status === 404) return true;
+    if (StreamError.is(candidate)) return candidate.status;
   }
-  return false;
+  return undefined;
 }
 
 function isInactiveStreamWriteError(error: unknown): boolean {
   if (isInactiveCommandTarget(error)) return true;
+  const status = streamErrorStatus(error);
+  if (status === 404 || status === 409 || status === 410) return true;
   for (const candidate of walkCauseChain(error)) {
     if (StreamExpiredError.is(candidate)) return true;
-    if (
-      StreamError.is(candidate) &&
-      (candidate.status === 404 || candidate.status === 409 || candidate.status === 410)
-    ) {
-      return true;
-    }
   }
   return false;
 }
@@ -506,60 +502,31 @@ async function emitWorkflowDataDirect(
   token: string | SessionInboxAddress,
   command: EmitDataCommand,
 ): Promise<SessionCommandResult<EmitDataCommand> | undefined> {
-  const logicalToken = logicalSessionToken(token);
-  const physicalToken = sessionInboxHookToken(logicalToken);
-  const holder = await findSessionHookHolder(physicalToken);
+  if (typeof token === "string") return undefined;
+  const { sessionId } = token;
+  const holder = await findSessionHookHolder(sessionInboxHookToken(logicalSessionToken(token)));
   if (holder === undefined) return undefined;
   await assertRunnableSessionOwner(holder);
-  let sessionId: string;
-  if (holder.hook !== undefined) {
-    try {
-      const resolved = requireSessionId(await holder.hook.metadata);
-      sessionId = typeof token === "string" ? resolved : token.sessionId;
-    } catch (error) {
-      const stranded = await strandedIfDeploymentDeleted(error, holder.hook);
-      throw stranded;
-    }
-  } else {
-    if (typeof token === "string") return undefined;
-    sessionId = token.sessionId;
-  }
   if (isAmbientSessionEnded(sessionId)) return inactiveCommandResult(command);
 
   try {
-    const world = await getWorld();
-    const getInfo = world.streams?.getInfo;
-    if (typeof getInfo === "function") {
-      let info: { readonly tailIndex: number; readonly done: boolean };
-      try {
-        info = await getInfo.call(world.streams, sessionId, defaultSessionStreamName(sessionId));
-      } catch (error) {
-        if (isStreamMissingError(error)) return undefined;
-        throw error;
-      }
-      if (info.done) return inactiveCommandResult(command);
-      if (info.tailIndex < 0) return undefined;
-    } else {
-      let tailIndex: number;
-      try {
-        tailIndex = await readSessionStreamTailIndex(sessionId);
-      } catch (error) {
-        if (isStreamMissingError(error)) return undefined;
-        throw error;
-      }
-      if (tailIndex < 0) return undefined;
-    }
-
-    const bytes = buildOutOfBandDataLineBytes({
-      kind: command.dataKind,
-      value: command.value,
-      options: command.id === undefined ? undefined : { id: command.id },
-    });
-    const ops: Promise<void>[] = [];
-    const writable = getRun(sessionId).getWritable<Uint8Array>({ ops });
-    const writer = writable.getWriter();
+    requireSessionId(await holder.metadata);
+    let info: { readonly tailIndex: number; readonly done: boolean };
     try {
-      await writer.write(bytes);
+      info = await (
+        await getWorld()
+      ).streams.getInfo(sessionId, defaultSessionStreamName(sessionId));
+    } catch (error) {
+      if (streamErrorStatus(error) === 404) return undefined;
+      throw error;
+    }
+    if (info.done) return inactiveCommandResult(command);
+    if (info.tailIndex < 0) return undefined;
+
+    const ops: Promise<void>[] = [];
+    const writer = getRun(sessionId).getWritable<Uint8Array>({ ops }).getWriter();
+    try {
+      await writer.write(buildOutOfBandDataLineBytes(command.data));
     } finally {
       writer.releaseLock();
     }
@@ -567,7 +534,7 @@ async function emitWorkflowDataDirect(
     return activeCommandResult(command, sessionId);
   } catch (error) {
     if (error instanceof StrandedSessionOwnerError) throw error;
-    const stranded = await strandedIfDeploymentDeleted(error, holder.hook ?? holder.runId);
+    const stranded = await strandedIfDeploymentDeleted(error, holder);
     if (stranded !== error) throw stranded;
     if (isInactiveStreamWriteError(error)) return inactiveCommandResult(command);
     throw error;

@@ -54,7 +54,7 @@ export const dataSchemas = {
 export function validateCustomDataPayload(
   kind: string,
   value: JsonValue,
-  options?: EmitDataOptions,
+  options?: Pick<EmitDataOptions, "id">,
 ): DataEmittedData {
   if (typeof kind !== "string" || kind.trim().length === 0) {
     throw new TypeError('emitData: "kind" must be a non-empty string.');
@@ -62,24 +62,26 @@ export function validateCustomDataPayload(
   if (options?.id !== undefined && (typeof options.id !== "string" || options.id.length === 0)) {
     throw new TypeError('emitData: "id" must be a non-empty string when provided.');
   }
-  let serialized: string | undefined;
+  let serializedValue: string | undefined;
   try {
-    serialized = JSON.stringify(value);
+    serializedValue = JSON.stringify(value);
   } catch (error) {
     throw new TypeError(
       `emitData("${kind}"): "value" must be JSON-serializable: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  if (serialized === undefined) {
+  if (serializedValue === undefined) {
     throw new TypeError(`emitData("${kind}"): "value" must be JSON-serializable (got undefined).`);
   }
-  const bytes = encoder.encode(serialized).byteLength;
+  const normalizedValue = JSON.parse(serializedValue) as JsonValue;
+  const payload: DataEmittedData =
+    options?.id === undefined
+      ? { kind, value: normalizedValue }
+      : { id: options.id, kind, value: normalizedValue };
+  const bytes = encoder.encode(JSON.stringify(payload)).byteLength;
   const limit = Math.min(MAX_DATA_VALUE_BYTES, MAX_SESSION_LINE_BYTES);
   if (bytes > limit) {
-    throw new SessionLineTooLargeError(bytes);
+    throw new SessionLineTooLargeError(bytes, limit);
   }
-  const parsed = JSON.parse(serialized) as JsonValue;
-  return options?.id === undefined
-    ? { kind, value: parsed }
-    : { id: options.id, kind, value: parsed };
+  return payload;
 }
