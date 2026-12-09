@@ -33,6 +33,8 @@ export interface Proposal {
   readonly sourceMessageRef: string;
   /** Set when the booking reached Google (F3). */
   readonly htmlLink?: string;
+  /** Google Meet URL read back from the booked event. */
+  readonly meetLink?: string;
 }
 
 /** The only fields read from the model's propose_meeting input. */
@@ -162,5 +164,5 @@ export function formatLocalTime(iso: string, timeZone: string): string {
 
 /** The SMS that asks for approval. */
 export function proposalSms(p: Proposal): string {
-  return `${p.title} with ${p.guestEmail} on ${formatLocalTime(p.start, p.timeZone)}. Reply YES ${p.code}-${p.rev} to book, or tell me what to change.`;
+  return `${p.title} with ${p.guestEmail} on ${formatLocalTime(p.start, p.timeZone)}, with a Google Meet link. Reply YES ${p.code}-${p.rev} to book, or tell me what to change.`;
 }

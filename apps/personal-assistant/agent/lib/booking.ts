@@ -61,12 +61,17 @@ export async function createEvent(
       end: p.end,
       timeZone: p.timeZone,
       privateProperties: { paOp: eventId },
+      conferenceRequestId: eventId,
     });
     return { outcome: "created" };
   } catch (e) {
     if (isForbidden(e)) return { outcome: "forbidden" };
     throw e;
   }
+}
+
+function matchesIgnoringMeet(p: Proposal, eventId: string, ev: CalendarEvent): boolean {
+  return matches(p, eventId, { ...ev, meetLink: "pending-placeholder" });
 }
 
 export function matches(p: Proposal, eventId: string, ev: CalendarEvent | null): boolean {
@@ -80,7 +85,8 @@ export function matches(p: Proposal, eventId: string, ev: CalendarEvent | null):
     ...new Set((ev.attendeeEmails ?? [ev.guestEmail]).map((e) => e.toLowerCase())),
   ].sort();
   const want = [p.guestEmail.toLowerCase()];
-  return got.length === want.length && got.every((e, i) => e === want[i]);
+  if (!(got.length === want.length && got.every((e, i) => e === want[i]))) return false;
+  return Boolean(ev.meetLink); // no Meet link, no booking: that is the product
 }
 
 /** Step 3: read the event back by id and compare. Read-only, so a retry is safe. */
@@ -88,7 +94,7 @@ export async function verify(
   repo: ProposalRepo,
   google: GoogleClient,
   a: BookingArgs,
-): Promise<{ verdict: Verdict; htmlLink?: string }> {
+): Promise<{ verdict: Verdict; htmlLink?: string; meetLink?: string }> {
   const p = await loadApproved(repo, a);
   const eventId = eventIdFor(a.principal, a.code, a.rev);
   let ev: CalendarEvent | null;
@@ -98,8 +104,15 @@ export async function verify(
     if (isForbidden(e)) return { verdict: "forbidden" };
     throw e;
   }
+  if (
+    ev &&
+    ev.conferenceStatus === "pending" &&
+    !ev.meetLink &&
+    matchesIgnoringMeet(p, eventId, ev)
+  )
+    throw new Error("meet link pending"); // retryable: this step is read-only
   return matches(p, eventId, ev)
-    ? { verdict: "match", htmlLink: ev?.htmlLink }
+    ? { verdict: "match", htmlLink: ev?.htmlLink, meetLink: ev?.meetLink }
     : { verdict: "mismatch" };
 }
 
@@ -107,20 +120,25 @@ export async function verify(
 export async function finalize(
   repo: ProposalRepo,
   a: BookingArgs,
-  v: { verdict: Verdict; htmlLink?: string },
+  v: { verdict: Verdict; htmlLink?: string; meetLink?: string },
 ): Promise<string> {
   if (v.verdict === "match") {
     const p = await repo.transition(a.principal, a.code, a.rev, ["approved", "booked"], "booked", {
       ...(v.htmlLink !== undefined && { htmlLink: v.htmlLink }),
+      ...(v.meetLink !== undefined && { meetLink: v.meetLink }),
     });
-    if (p) return bookedSms(p, v.htmlLink);
+    if (p) return bookedSms(p, v.htmlLink, v.meetLink ?? p.meetLink);
   }
   await repo.transition(a.principal, a.code, a.rev, ["approved", "uncertain"], "uncertain");
   return UNCERTAIN_SMS;
 }
 
-export function bookedSms(p: Proposal, htmlLink: string | undefined): string {
-  return `Booked: ${p.title} on ${formatLocalTime(p.start, p.timeZone)}. Calendar: ${htmlLink ?? "(no link)"}`;
+export function bookedSms(
+  p: Proposal,
+  htmlLink: string | undefined,
+  meetLink: string | undefined,
+): string {
+  return `Booked: ${p.title} on ${formatLocalTime(p.start, p.timeZone)}. Meet: ${meetLink ?? "(no link)"}. Calendar: ${htmlLink ?? "(no link)"}`;
 }
 
 export interface BookingDeps {

@@ -67,6 +67,7 @@ const googleState = {
   inserts: 0, // POST attempts that reached the server
   conflicts: 0, // 409 answers
   gets: 0,
+  requestIds: [] as string[], // conferenceData.createRequest.requestId of every POST
   accepted: undefined as undefined | (() => void),
   acceptedP: undefined as unknown as Promise<void>,
   holdFirst: true,
@@ -114,10 +115,17 @@ async function startGoogle() {
         googleState.conflicts++;
         return json(res, 409, { error: { message: "The requested identifier already exists." } });
       }
+      const rid = (ev["conferenceData"] as { createRequest?: { requestId?: string } } | undefined)
+        ?.createRequest?.requestId;
+      if (rid !== undefined) googleState.requestIds.push(rid);
       googleState.events.set(id, {
         ...ev,
         status: "confirmed",
         htmlLink: `https://calendar.example/event/${id}`,
+        ...(rid !== undefined && {
+          hangoutLink: `https://meet.google.com/${id.slice(0, 3)}-${id.slice(3, 7)}-${id.slice(7, 10)}`,
+          conferenceData: { createRequest: { requestId: rid, status: { statusCode: "success" } } },
+        }),
       });
       if (googleState.holdFirst) {
         // The insert is ACCEPTED (stored) but the app never gets the answer: the test kills it now.
@@ -408,6 +416,20 @@ async function main(): Promise<void> {
     if (confirmations[0] && confirmations[0].to !== RAW_FROM)
       failures.push("confirmation went to " + confirmations[0].to);
     if (!booked.data.htmlLink) failures.push("booked proposal has no htmlLink");
+    if (
+      !/^https:\/\/meet\.google\.com\//.test(
+        String((booked.data as { meetLink?: string }).meetLink ?? ""),
+      )
+    )
+      failures.push("booked proposal has no meet.google.com meetLink");
+    if (confirmations[0] && !/Meet: https:\/\/meet\.google\.com\/\S+/.test(confirmations[0].body))
+      failures.push("confirmation SMS has no meet.google.com link: " + confirmations[0].body);
+    const evId = [...googleState.events.keys()][0];
+    const distinct = [...new Set(googleState.requestIds)];
+    if (distinct.length !== 1 || distinct[0] !== evId)
+      failures.push(
+        `conference requestIds ${JSON.stringify(googleState.requestIds)} != [event id ${evId}]`,
+      );
     log(
       `events=${googleState.events.size} inserts=${googleState.inserts} 409s=${googleState.conflicts} GETs=${googleState.gets} sms=${sms.length} confirmations=${confirmations.length} status=${booked.status}`,
     );

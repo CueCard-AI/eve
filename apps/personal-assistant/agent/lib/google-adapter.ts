@@ -146,7 +146,26 @@ function mapEvent(e: ApEvent, fallback?: EventInput): CalendarEvent {
     htmlLink: typeof e["htmlLink"] === "string" ? e["htmlLink"] : undefined,
     status: e.status,
     attendeeEmails: attendees,
+    meetLink: meetLinkOf(e),
+    conferenceStatus: conferenceStatusOf(e),
   };
+}
+
+function meetLinkOf(e: ApEvent): string | undefined {
+  if (typeof e["hangoutLink"] === "string" && e["hangoutLink"]) return e["hangoutLink"];
+  const cd = (e["conferenceData"] ?? {}) as {
+    entryPoints?: { entryPointType?: string; uri?: string }[];
+  };
+  const v = (cd.entryPoints ?? []).find((x) => x.entryPointType === "video" && x.uri);
+  return v?.uri;
+}
+
+function conferenceStatusOf(e: ApEvent): CalendarEvent["conferenceStatus"] {
+  const cd = (e["conferenceData"] ?? {}) as {
+    createRequest?: { status?: { statusCode?: string } };
+  };
+  const s = cd.createRequest?.status?.statusCode;
+  return s === "success" || s === "pending" || s === "failure" ? s : undefined;
 }
 
 /** GoogleClient over the vendored activepieces functions; each call fetches a fresh/cached access token. */
@@ -183,6 +202,14 @@ export function createVendoredGoogleClient(getAccessToken: () => Promise<string>
         privateProperties: { ...input.privateProperties },
         attendees: [input.guestEmail],
         sendUpdates: "all",
+        ...(input.conferenceRequestId !== undefined && {
+          conferenceData: {
+            createRequest: {
+              requestId: input.conferenceRequestId,
+              conferenceSolutionKey: { type: "hangoutsMeet" },
+            },
+          },
+        }),
       });
       return mapEvent(r, input);
     },

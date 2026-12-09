@@ -19,7 +19,7 @@ export interface ProposalRepo {
     rev: number,
     from: readonly ProposalStatus[],
     to: ProposalStatus,
-    patch?: Partial<Pick<Proposal, "htmlLink">>,
+    patch?: Partial<Pick<Proposal, "htmlLink" | "meetLink">>,
   ): Promise<Proposal | null>;
 }
 

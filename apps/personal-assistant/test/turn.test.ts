@@ -32,12 +32,33 @@ const call = (id: string, toolName: string, input: unknown) => ({
 describe("scripted turn: search -> get_thread -> propose -> SMS", () => {
   it("produces the approval SMS and stores the proposal durably", async () => {
     const google = new FakeGoogleClient([THREAD]);
-    const deps: AssistantDeps = { google, store: new MemoryStore(), now: () => NOW, newCode: () => "K7QZ" };
+    const deps: AssistantDeps = {
+      google,
+      store: new MemoryStore(),
+      now: () => NOW,
+      newCode: () => "K7QZ",
+    };
     const tools = {
-      search_email: tool({ description: "s", inputSchema: searchEmailInput, execute: (i) => searchEmail(deps, i) }),
-      get_thread: tool({ description: "g", inputSchema: getThreadInput, execute: (i) => getThread(deps, i) }),
-      check_availability: tool({ description: "c", inputSchema: checkAvailabilityInput, execute: async () => "free" }),
-      propose_meeting: tool({ description: "p", inputSchema: proposeMeetingInput, execute: async (i) => proposeMeeting(deps, i) }),
+      search_email: tool({
+        description: "s",
+        inputSchema: searchEmailInput,
+        execute: (i) => searchEmail(deps, i),
+      }),
+      get_thread: tool({
+        description: "g",
+        inputSchema: getThreadInput,
+        execute: (i) => getThread(deps, i),
+      }),
+      check_availability: tool({
+        description: "c",
+        inputSchema: checkAvailabilityInput,
+        execute: async () => "free",
+      }),
+      propose_meeting: tool({
+        description: "p",
+        inputSchema: proposeMeetingInput,
+        execute: async (i) => proposeMeeting(deps, i),
+      }),
     };
     const script = [
       call("1", "search_email", { query: "Catch up" }),
@@ -48,7 +69,7 @@ describe("scripted turn: search -> get_thread -> propose -> SMS", () => {
     const model = new MockLanguageModelV4({
       doGenerate: async () => {
         if (n < script.length) return script[n++]!;
-        const reply = (deps.store.proposals().at(-1)!);
+        const reply = deps.store.proposals().at(-1)!;
         return {
           content: [{ type: "text" as const, text: `${reply.title}` }],
           finishReason: { unified: "stop" as const, raw: undefined },
@@ -67,9 +88,10 @@ describe("scripted turn: search -> get_thread -> propose -> SMS", () => {
     });
 
     expect(google.calls.map((c) => c.split(":")[0])).toEqual(["searchThreads", "getThread"]);
-    const out = result.steps.at(-2)!.toolResults.find((r) => r.toolName === "propose_meeting")!.output as { reply: string };
+    const out = result.steps.at(-2)!.toolResults.find((r) => r.toolName === "propose_meeting")!
+      .output as { reply: string };
     expect(out.reply).toBe(
-      "Meeting with Ana Pérez with ana@example.com on Fri, Dec 11, 3:00 PM GMT-3. Reply YES K7QZ-1 to book, or tell me what to change.",
+      "Meeting with Ana Pérez with ana@example.com on Fri, Dec 11, 3:00 PM GMT-3, with a Google Meet link. Reply YES K7QZ-1 to book, or tell me what to change.",
     );
     expect(deps.store.proposals()).toHaveLength(1);
     expect(deps.store.proposals()[0]).toMatchObject({ code: "K7QZ", rev: 1, status: "proposed" });

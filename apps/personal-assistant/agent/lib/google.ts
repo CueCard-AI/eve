@@ -36,6 +36,8 @@ export interface EventInput {
   readonly end: string;
   readonly timeZone: string;
   readonly privateProperties: Readonly<Record<string, string>>;
+  /** Idempotency key for the Google Meet request; same key => Google mints at most one Meet. */
+  readonly conferenceRequestId?: string;
 }
 export interface CalendarEvent extends EventInput {
   readonly htmlLink?: string;
@@ -43,6 +45,10 @@ export interface CalendarEvent extends EventInput {
   readonly status?: string;
   /** Lower-cased emails of the invited guests, excluding the organizer/self entry. */
   readonly attendeeEmails?: readonly string[];
+  /** Google Meet URL (hangoutLink or the video entry point), once Google has created it. */
+  readonly meetLink?: string;
+  /** conferenceData.createRequest.status.statusCode; "pending" means the Meet is not ready yet. */
+  readonly conferenceStatus?: "success" | "pending" | "failure" | undefined;
 }
 
 /** Everything the assistant needs from Google. Credentials are bound by the implementation. */

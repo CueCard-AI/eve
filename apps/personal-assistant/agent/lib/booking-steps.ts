@@ -24,14 +24,16 @@ export async function createEventStep(
   return createEvent(getRepo(), getGoogleClient(), a);
 }
 
-export async function verifyStep(a: BookingArgs): Promise<{ verdict: Verdict; htmlLink?: string }> {
+export async function verifyStep(
+  a: BookingArgs,
+): Promise<{ verdict: Verdict; htmlLink?: string; meetLink?: string }> {
   "use step";
   return verify(getRepo(), getGoogleClient(), a);
 }
 
 export async function finalizeStep(
   a: BookingArgs,
-  v: { verdict: Verdict; htmlLink?: string },
+  v: { verdict: Verdict; htmlLink?: string; meetLink?: string },
 ): Promise<string> {
   "use step";
   return finalize(getRepo(), a, v);
@@ -41,3 +43,6 @@ export async function sendSmsStep(to: string, body: string): Promise<void> {
   "use step";
   await sendSms(to, body);
 }
+
+// verify is read-only: a "meet link pending" throw is safe to retry a few more times than the default.
+verifyStep.maxRetries = 8;

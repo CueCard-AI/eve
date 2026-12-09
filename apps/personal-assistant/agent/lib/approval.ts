@@ -19,7 +19,7 @@ function describe(p: Proposal): string {
     case "approved":
       return `Booking ${p.code}-${p.rev} is in progress.`;
     case "booked":
-      return `Booked: ${p.title}.${p.htmlLink ? ` Calendar: ${p.htmlLink}` : ""}`;
+      return `Booked: ${p.title}.${p.meetLink ? ` Meet: ${p.meetLink}.` : ""}${p.htmlLink ? ` Calendar: ${p.htmlLink}` : ""}`;
     case "uncertain":
       return `I could not verify ${p.code}-${p.rev}; nothing was confirmed.`;
     case "superseded":
