@@ -1,0 +1,31 @@
+{
+  "name": "personal-assistant",
+  "version": "0.0.0",
+  "private": true,
+  "description": "CueCloud personal-assistant pilot: an eve agent that reads Gmail, proposes one meeting and asks for SMS approval.",
+  "type": "module",
+  "imports": {
+    "#*": "./agent/*"
+  },
+  "scripts": {
+    "build": "eve build",
+    "dev": "eve dev",
+    "start": "eve start",
+    "db:bootstrap": "bootstrap",
+    "google:connect": "node scripts/google-connect.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "^3.0.102",
+    "@workflow/world-postgres": "catalog:",
+    "ai": "^7.0.172",
+    "eve": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "typescript": "7.0.2",
+    "vitest": "^5.1.0"
+  }
+}
