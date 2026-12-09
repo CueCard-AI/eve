@@ -52,6 +52,7 @@ spec:
             - { name: caddyfile, mountPath: /etc/caddy }
             - { name: data, mountPath: /data }
             - { name: config, mountPath: /config }
+            - { name: site, mountPath: /srv, readOnly: true }
       volumes:
         - name: caddyfile
           configMap: { name: edge-caddyfile }
@@ -59,6 +60,8 @@ spec:
           persistentVolumeClaim: { claimName: caddy-data }
         - name: config
           emptyDir: {}
+        - name: site
+          configMap: { name: edge-site }
 ---
 apiVersion: v1
 kind: Service
