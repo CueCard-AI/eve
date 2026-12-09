@@ -41,7 +41,6 @@ if [ "$DRY" = 1 ]; then
 fi
 
 : "${LIVE_ENV_DIR:?LIVE_ENV_DIR must name a directory of env files}"
-: "${NGROK_DOMAIN:?NGROK_DOMAIN must be set (e.g. name.ngrok-free.dev)}"
 [ -d "$LIVE_ENV_DIR" ] || { echo "LIVE_ENV_DIR is not a directory" >&2; exit 2; }
 
 TMP="$(mktemp -d)"
@@ -62,6 +61,7 @@ for f in "$LIVE_ENV_DIR"/*; do
   . "$f"
 done
 set +a
+: "${NGROK_DOMAIN:?NGROK_DOMAIN must be set, in LIVE_ENV_DIR or the environment (e.g. name.ngrok-free.dev)}"
 missing=""
 for v in $REQUIRED_VARS; do
   [ -n "${!v:-}" ] || missing="$missing $v"
