@@ -1,5 +1,7 @@
-# PA_HOSTNAME: the public name of the load balancer's IP. sslip.io resolves it with no DNS setup;
-# a cuecloud.io record pointing at the same IP can be added as a second site block later.
+# Public names: pa.<lb-ip-dashed>.sslip.io (resolves with no DNS setup) and pa.cuecloud.io (a Cloudflare
+# record, DNS only, pointing at the load balancer's IP). Caddy gets a Let's Encrypt certificate for each
+# name once it resolves. TWILIO_PUBLIC_URL picks the one the app uses: Twilio signatures and the Google
+# redirect URI are built from it.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,12 +14,24 @@ data:
       https_port 8443
       admin off
     }
-    pa.134-199-241-101.sslip.io {
-      @eve path /eve/v1/health /eve/v1/twilio/*
+    (pa_routes) {
+      # Google's registered redirect URI is <public>/oauth/google/callback; the app serves it under /eve/v1.
+      @gcallback path /oauth/google/callback
+      handle @gcallback {
+        rewrite * /eve/v1/google/callback?{query}
+        reverse_proxy pa.personal-assistant.svc.cluster.local:3100
+      }
+      @eve path /eve/v1/health /eve/v1/twilio/* /eve/v1/google/connect
       handle @eve {
         reverse_proxy pa.personal-assistant.svc.cluster.local:3100
       }
       handle {
         respond 404
       }
+    }
+    pa.134-199-241-101.sslip.io {
+      import pa_routes
+    }
+    pa.cuecloud.io {
+      import pa_routes
     }
