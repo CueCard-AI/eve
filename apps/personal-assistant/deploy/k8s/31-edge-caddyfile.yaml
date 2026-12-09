@@ -1,4 +1,4 @@
-# Public names: pa.<lb-ip-dashed>.sslip.io (resolves with no DNS setup) and pa.cuecloud.io (a Cloudflare
+# Public names: pa.<lb-ip-dashed>.sslip.io (resolves with no DNS setup) and pa-dev.cuecloud.io (a Cloudflare
 # record, DNS only, pointing at the load balancer's IP). Caddy gets a Let's Encrypt certificate for each
 # name once it resolves. TWILIO_PUBLIC_URL picks the one the app uses: Twilio signatures and the Google
 # redirect URI are built from it.
@@ -32,6 +32,6 @@ data:
     pa.134-199-241-101.sslip.io {
       import pa_routes
     }
-    pa.cuecloud.io {
+    pa-dev.cuecloud.io {
       import pa_routes
     }
