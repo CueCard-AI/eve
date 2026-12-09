@@ -1,0 +1,10 @@
+# CueCloud addition (CueCard-AI/eve fork, branch pa-pilot): personal-assistant pilot on cuecloud-staging.
+# Applied by hand (kubectl apply -f deploy/k8s), not by Flux: cuecloud-infra does not own this namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: personal-assistant
+  labels:
+    app.kubernetes.io/part-of: personal-assistant
+    app.kubernetes.io/managed-by: manual
+    pod-security.kubernetes.io/enforce: restricted

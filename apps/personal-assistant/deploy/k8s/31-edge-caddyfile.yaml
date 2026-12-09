@@ -1,0 +1,23 @@
+# PA_HOSTNAME: the public name of the load balancer's IP. sslip.io resolves it with no DNS setup;
+# a cuecloud.io record pointing at the same IP can be added as a second site block later.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: edge-caddyfile
+  namespace: personal-assistant
+data:
+  Caddyfile: |
+    {
+      http_port 8080
+      https_port 8443
+      admin off
+    }
+    pa.134-199-241-101.sslip.io {
+      @eve path /eve/v1/health /eve/v1/twilio/*
+      handle @eve {
+        reverse_proxy pa.personal-assistant.svc.cluster.local:3100
+      }
+      handle {
+        respond 404
+      }
+    }

@@ -1,0 +1,19 @@
+# The eve workflow world (durable steps). One instance, like the platform's own clusters.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: pa-pg
+  namespace: personal-assistant
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.15@sha256:34cd4159d07b3410a1b29da35072e2e927a0905e717a61afa3814624a2e8859a
+  enableSuperuserAccess: false
+  bootstrap:
+    initdb:
+      database: world
+      owner: world
+  storage:
+    size: 2Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
