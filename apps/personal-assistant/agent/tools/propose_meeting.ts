@@ -26,7 +26,7 @@ export default defineTool({
         current = [...n];
       },
     };
-    const r = proposeMeeting({ ...assistantDeps(), store }, input);
+    const r = proposeMeeting({ ...assistantDeps(principal), store }, input);
     if (r.kind === "refused") return r;
     await repo.save(principal, current);
     await sendSms(to, r.reply); // our text, to the sender's raw From; the model never echoes it

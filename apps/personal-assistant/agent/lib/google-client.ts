@@ -4,6 +4,20 @@ import { createVendoredGoogleClient } from "./google-adapter.js";
 import { createAccessTokenProvider, googleOAuthFromEnv } from "./google-token.js";
 import type { GoogleClient } from "./google.js";
 
+/** A client for one user: the refresh token is resolved (from storage) on every access-token refresh. */
+export function googleClientForUser(
+  getRefreshToken: () => Promise<string>,
+  env: Record<string, string | undefined> = process.env,
+): GoogleClient {
+  const clientId = env.GOOGLE_CLIENT_ID;
+  const clientSecret = env.GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret)
+    throw new Error("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required.");
+  return createVendoredGoogleClient(
+    createAccessTokenProvider({ clientId, clientSecret, refreshToken: getRefreshToken }),
+  );
+}
+
 /**
  * GOOGLE_ACCESS_TOKEN (static) is for tests and the kill test against a fake server (GOOGLE_API_BASE);
  * otherwise the access token comes from the refresh token (GOOGLE_CLIENT_ID/SECRET/REFRESH_TOKEN).

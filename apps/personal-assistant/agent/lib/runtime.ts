@@ -24,8 +24,15 @@ export const stateStore: AssistantStore = {
   putProposals: (next) => assistantState.update((s) => ({ ...s, proposals: [...next] })),
 };
 
-export function assistantDeps(): AssistantDeps {
-  return { google: getGoogleClient(), store: stateStore, now: () => new Date() };
+/** The caller's principal from the eve session auth ("" when the session is unauthenticated). */
+export function principalOf(ctx: {
+  session: { auth: { current?: { principalId: string } | null } };
+}): string {
+  return ctx.session.auth.current?.principalId ?? "";
+}
+
+export function assistantDeps(principal: string): AssistantDeps {
+  return { google: getGoogleClient(principal), store: stateStore, now: () => new Date() };
 }
 
 export { setGoogleClient } from "./google-runtime.js";

@@ -56,7 +56,7 @@ export class MemoryRepo implements ProposalRepo {
 }
 
 let pool: pg.Pool | undefined;
-function getPool(): pg.Pool {
+export function getPool(): pg.Pool {
   const url = process.env.WORKFLOW_POSTGRES_URL;
   if (!url) throw new Error("WORKFLOW_POSTGRES_URL is required.");
   pool ??= new pg.Pool({ connectionString: url, max: 4 });

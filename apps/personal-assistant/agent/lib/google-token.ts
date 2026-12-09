@@ -3,15 +3,20 @@
 export interface GoogleOAuthEnv {
   readonly clientId: string;
   readonly clientSecret: string;
-  readonly refreshToken: string;
+  /** A string, or a function resolved on every refresh (per-user tokens read from storage). */
+  readonly refreshToken: string | (() => Promise<string>);
 }
 
-export function googleOAuthFromEnv(env: Record<string, string | undefined> = process.env): GoogleOAuthEnv {
+export function googleOAuthFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): GoogleOAuthEnv {
   const clientId = env.GOOGLE_CLIENT_ID;
   const clientSecret = env.GOOGLE_CLIENT_SECRET;
   const refreshToken = env.GOOGLE_REFRESH_TOKEN;
   if (!clientId || !clientSecret || !refreshToken) {
-    throw new Error("GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN are required.");
+    throw new Error(
+      "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN are required.",
+    );
   }
   return { clientId, clientSecret, refreshToken };
 }
@@ -29,13 +34,15 @@ export function createAccessTokenProvider(
   let inflight: Promise<string> | undefined;
 
   async function refresh(): Promise<string> {
+    const refreshToken =
+      typeof oauth.refreshToken === "string" ? oauth.refreshToken : await oauth.refreshToken();
     const res = await doFetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         client_id: oauth.clientId,
         client_secret: oauth.clientSecret,
-        refresh_token: oauth.refreshToken,
+        refresh_token: refreshToken,
         grant_type: "refresh_token",
       }),
     });

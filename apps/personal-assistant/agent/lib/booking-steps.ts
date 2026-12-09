@@ -21,14 +21,14 @@ export async function createEventStep(
   a: BookingArgs,
 ): Promise<{ outcome: "created" | "forbidden" }> {
   "use step";
-  return createEvent(getRepo(), getGoogleClient(), a);
+  return createEvent(getRepo(), getGoogleClient(a.principal), a);
 }
 
 export async function verifyStep(
   a: BookingArgs,
 ): Promise<{ verdict: Verdict; htmlLink?: string; meetLink?: string }> {
   "use step";
-  return verify(getRepo(), getGoogleClient(), a);
+  return verify(getRepo(), getGoogleClient(a.principal), a);
 }
 
 export async function finalizeStep(

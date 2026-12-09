@@ -4,6 +4,7 @@ import { start } from "eve/workflow/api";
 import { decideInbound } from "../lib/approval.js";
 import { bookingWorkflow } from "../lib/booking-workflow.js";
 import { TWILIO_BASE_ROUTE, TWILIO_MESSAGES_PATH, twilioWebhookUrl } from "../lib/config.js";
+import { connectionGate } from "../lib/inbound-gate.js";
 import { canonicalPhone, isAllowedPhone, parseAllowedPhones } from "../lib/phone.js";
 import { getRepo } from "../lib/repo.js";
 
@@ -46,6 +47,12 @@ export default twilioChannel({
     }
     if (d.kind === "book") {
       await start(bookingWorkflow, [{ principal, code: d.code, rev: d.rev, to: message.from }]);
+      return null;
+    }
+    // No Google connection: one SMS with a fresh connect link, and no model turn.
+    const gate = await connectionGate(principal);
+    if (gate.kind === "reply") {
+      await ctx.twilio.sendMessage(gate.text);
       return null;
     }
     return {

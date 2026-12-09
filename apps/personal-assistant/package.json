@@ -12,6 +12,7 @@
     "dev": "eve dev",
     "start": "eve start",
     "db:bootstrap": "bootstrap",
+    "connect:link": "node scripts/connect-link.ts",
     "google:connect": "node scripts/google-connect.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
