@@ -1,5 +1,19 @@
 # @eve/self-improvement
 
+## 0.4.0
+
+Released 2026-12-09 · [Compare with 0.3.0](https://github.com/vercel/eve/compare/%40eve%2Fself-improvement%400.3.0...%40eve%2Fself-improvement%400.4.0)
+
+### Features
+
+- Remove the built-in daily schedule and the `cron` and `timezone` options, so nothing runs until an authorized person asks.
+  After an ad-hoc run, the agent offers to set up a recurring personal schedule and, in chat channels like Slack, asks where results should go. `doctor` replaces the scheduled-occurrence and schedule-configuration checks with `last completed cycle`, which reports how long ago a cycle completed and fails in ship mode after 48 hours without one, and the app schedule identity can no longer start or continue cycles.
+  Expired telemetry is purged at most hourly while observations are written, so retention holds without a schedule. Every cycle's own session and its delegated work are excluded from the next window's evidence. ([#7399](https://github.com/vercel/eve/pull/7399))
+
+### Dependencies
+
+- Updated eve to 1.11.0.
+
 ## 0.3.0
 
 Released 2026-12-07 · [Compare with 0.2.0](https://github.com/vercel/eve/compare/%40eve%2Fself-improvement%400.2.0...%40eve%2Fself-improvement%400.3.0)

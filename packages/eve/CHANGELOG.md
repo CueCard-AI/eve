@@ -1,5 +1,43 @@
 # eve
 
+## 1.11.0
+
+Released 2026-12-09 · [Compare with 1.10.0](https://github.com/vercel/eve/compare/eve%401.10.0...eve%401.11.0)
+
+### Features
+
+- Add open-ended AI Gateway model and reasoning selection to `agent({ models })` via `models: "*"` and callback resolvers `(selection, ctx) => ...`, plus standalone `reasoning` overrides on `ctx.agent()`. ([#7479](https://github.com/vercel/eve/pull/7479))
+- When a dynamic resolver adds a deferred tool or subagent mid-session, eve now appends a short context message naming it so the model can search its exact name with `eve__search`. ([#7436](https://github.com/vercel/eve/pull/7436))
+- Add an experimental `defineHarness` API under `eve/experimental/harness` and `experimental.harness` on `defineAgent` supporting `instructions`, `tools`, `context`, `model`, `request`, `compact`, `on`, and `extends: false`. ([#7406](https://github.com/vercel/eve/pull/7406))
+- Add the `next` stage to `defineHarness` for turn-loop control (`model`, `call`, `settle`, `fail`, `wait`), enabling slash commands, deterministic runbooks, and critic/verifier loops with layer-scoped `continuations` and tagged tool calls. ([#7406](https://github.com/vercel/eve/pull/7406))
+- Setting the retired `experimental.compaction` now fails with a message that names its replacement, `experimental.harness: defineHarness({ compact })`.
+  The session usage limit now runs below every harness layer, so no layer can lift `limits.sessionUsage` or the default cap, and `defineHarness()` rejects `extends: true` and stage values that aren't functions. ([#7406](https://github.com/vercel/eve/pull/7406))
+- Add `Session.reply()` to post literal text as the agent's reply on a session's channel without calling the model, recorded in session history so later turns see it. ([#7374](https://github.com/vercel/eve/pull/7374))
+- `eve add channel/web` no longer asks how to host Web Chat: it always deploys the app and agents as Vercel services.
+  Rerunning the installer keeps an app that an earlier release set up to embed the agent. To run the generated app outside Vercel, follow the Next.js or TanStack Start guide. The `web-hosting` answer is no longer read. ([#6222](https://github.com/vercel/eve/pull/6222))
+- Add the internal `@eve/core` session runner. ([#7407](https://github.com/vercel/eve/pull/7407))
+- The private `@eve/core` runner now relays subagent approvals and questions to the parent session, adds `ctx.ask()` to builtin durable tools, and runs subagents in the background with `task_wait` and `task_cancel`.
+  A child that pauses on an approval or a question no longer fails closed: the parent opens a matching request, `pending()` lists it, and `answer()` forwards the answer to the child and resumes the parent, including after the storage is reopened. A background task's requests also appear in `pending()`, and `cancel()` and `end()` stop the session's background tasks. ([#7452](https://github.com/vercel/eve/pull/7452))
+- Speed up `eve dev` startup and hot-reload latency and prevent early requests made during startup from hanging. ([#7259](https://github.com/vercel/eve/pull/7259))
+- Update `eve/extensions/git` instructions to default repository clones to shallow single-branch checkouts (`--depth=1 --single-branch`), fetch additional branches on demand with `git fetch origin <branch>`, refresh existing checkouts with `git fetch`, and prefer `gh api` / `gh search code` for small read-only lookups. ([#7420](https://github.com/vercel/eve/pull/7420))
+- Reduce `gh-signed-commit` network round trips by resolving branch and base refs in a single GraphQL query and passing `--no-tags` when syncing the local checkout. ([#7429](https://github.com/vercel/eve/pull/7429))
+- Singleflight concurrent in-flight Connect GitHub App installation token requests for identical `(connector, owner, repository, permissions)` scopes in `eve/extensions/git`. ([#7421](https://github.com/vercel/eve/pull/7421))
+- Recover embedded session streams after worker crashes while streaming model progress live to followers, expose the pre-commit view to fenced actor observers, and honor cancellation and steering across replicas. ([#7462](https://github.com/vercel/eve/pull/7462))
+- The private `@eve/core` runner no longer imports Node built-ins, so it bundles for browsers, Web Workers, and Cloudflare Workers without Node polyfills.
+  On Node, Bun, Deno, Vercel Edge, and Cloudflare Workers (`nodejs_compat`), context isolation uses native `AsyncLocalStorage` (or TC39 `AsyncContext` when present). In browsers without native `AsyncContext`, overlapping async context scopes are not isolated; concurrent browser usage requires `AsyncContext` support. SQLite storage moved to `@eve/core/sqlite`. ([#7448](https://github.com/vercel/eve/pull/7448))
+- Reduce `eve dev` first-turn latency by resuming the live stream immediately after history catch-up, while retaining backoff for unexpected disconnects. ([#7438](https://github.com/vercel/eve/pull/7438))
+
+### Bug Fixes
+
+- Close a provider-executed tool call that never got a result even when no local tool call shares its assistant response, so a session whose gateway `web_search` call lost its result recovers on the next message instead of failing every later turn with `tool_use ids were found without tool_result blocks`. ([#7457](https://github.com/vercel/eve/pull/7457))
+- Keep the session usage limit, the output-token cap, and durable sleeps correct when a number is `NaN`, infinite, or negative.
+  A provider that reported a `NaN`, infinite, or negative token count or cost could lower or blank the usage ledger, so `limits.sessionUsage` stopped firing; eve now counts such a reading as unreported and treats a ledger it cannot read as over the limit. The same reading no longer triggers a compaction or sends a `NaN` output-token cap, `ctx.sleep()` in a durable tool rejects a non-finite duration instead of arming an alarm that is always due, and a continuation whose wake time is `NaN` resumes instead of waiting forever. ([#7450](https://github.com/vercel/eve/pull/7450))
+- Claim channel aliases before the stable session inbox during handoffs, keep deferred timeout startup failures from aborting an in-flight prewarm handoff, and handle force-claimed aliases without failing the session with `HookConflictError`. ([#7472](https://github.com/vercel/eve/pull/7472))
+- `eve/server` session access now works under `eve dev` and in standalone Workflow deployments: `sessions.attach().stream()`, `sessions.end()`, and `sessions.prewarm()` use the local host when installed and otherwise load the Workflow runtime on demand.
+  Following a live stream includes older session events, in-process shutdown purges zero-retention transcripts, SQLite matches session prefixes case-sensitively, and sandbox output names a full-output file only when that file is retained. ([#7404](https://github.com/vercel/eve/pull/7404))
+- Retry transient Vercel deployment lookup failures during remote auth verification and warn in `eve eval --url` when verification fails instead of falling back silently. ([#7481](https://github.com/vercel/eve/pull/7481))
+- Stop subagent tasks that are waiting on an unanswered approval, question, sign-in, or budget prompt when the turn's person sends a non-matching follow-up message, withdrawing the prompt (`superseded-by-message`) so the parent turn can settle, hand off across deployments, and expire normally. ([#7456](https://github.com/vercel/eve/pull/7456))
+
 ## 1.10.0
 
 Released 2026-12-07 · [Compare with 1.9.0](https://github.com/vercel/eve/compare/eve%401.9.0...eve%401.10.0)
