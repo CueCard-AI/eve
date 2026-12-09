@@ -39,6 +39,10 @@ export interface EventInput {
 }
 export interface CalendarEvent extends EventInput {
   readonly htmlLink?: string;
+  /** Google event status ("confirmed", "cancelled", ...). */
+  readonly status?: string;
+  /** Lower-cased emails of the invited guests, excluding the organizer/self entry. */
+  readonly attendeeEmails?: readonly string[];
 }
 
 /** Everything the assistant needs from Google. Credentials are bound by the implementation. */

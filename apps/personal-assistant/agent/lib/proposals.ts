@@ -13,7 +13,8 @@ export function newShortCode(rand: (n: number) => number = randomInt): string {
   return out;
 }
 
-export type ProposalStatus = "proposed" | "superseded";
+/** proposed -> approved -> booked | uncertain (F3); proposed -> superseded when a newer revision replaces it. */
+export type ProposalStatus = "proposed" | "superseded" | "approved" | "booked" | "uncertain";
 
 /** What F3's approval step reads. Stored in session state; rev binds an approval to exact contents. */
 export interface Proposal {
@@ -30,6 +31,8 @@ export interface Proposal {
   readonly timeZone: string;
   readonly sourceThreadRef: string;
   readonly sourceMessageRef: string;
+  /** Set when the booking reached Google (F3). */
+  readonly htmlLink?: string;
 }
 
 /** The only fields read from the model's propose_meeting input. */
@@ -48,7 +51,10 @@ export type Validated =
 
 export function clean(s: string, max: number): string {
   // eslint-disable-next-line no-control-regex
-  return s.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, max).trim();
+  return s
+    .replace(/[\x00-\x1f\x7f]/g, " ")
+    .slice(0, max)
+    .trim();
 }
 
 const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
@@ -66,11 +72,20 @@ function validZone(tz: string): boolean {
 
 function zoneOffsetMs(utcMs: number, tz: string): number {
   const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    timeZone: tz,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
   }).formatToParts(new Date(utcMs));
   const g = (t: string) => Number(parts.find((p) => p.type === t)!.value);
-  return Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute"), g("second")) - Math.floor(utcMs / 1000) * 1000;
+  return (
+    Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute"), g("second")) -
+    Math.floor(utcMs / 1000) * 1000
+  );
 }
 
 /** RFC 3339 instant, or a zone-less local date-time interpreted in tz. NaN when unparseable. */
@@ -135,8 +150,13 @@ export function validateProposal(
 
 export function formatLocalTime(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("en-US", {
-    timeZone, weekday: "short", month: "short", day: "numeric",
-    hour: "numeric", minute: "2-digit", timeZoneName: "short",
+    timeZone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
   }).format(new Date(iso));
 }
 

@@ -14,17 +14,21 @@
     "db:bootstrap": "bootstrap",
     "google:connect": "node scripts/google-connect.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:kill": "node scripts/kill-test.ts",
+    "live": "bash scripts/live.sh"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.102",
     "@workflow/world-postgres": "catalog:",
     "ai": "^7.0.172",
     "eve": "workspace:*",
+    "pg": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
+    "@types/pg": "8.23.1",
     "typescript": "7.0.2",
     "vitest": "^5.1.0"
   }
