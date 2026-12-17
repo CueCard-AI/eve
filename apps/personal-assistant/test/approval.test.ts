@@ -80,11 +80,48 @@ describe("approval intercept", () => {
 
   it("passes other text to the model, ignores STOP/HELP, answers STATUS", async () => {
     const repo = await repoWith(base);
-    expect(await decideInbound("book it please", P, repo)).toEqual({ kind: "pass" });
+    expect(await decideInbound("move it to 4pm please", P, repo)).toEqual({ kind: "pass" });
     expect(await decideInbound("STOP", P, repo)).toEqual({ kind: "ignore" });
     expect(await decideInbound("help", P, repo)).toEqual({ kind: "ignore" });
     expect((await decideInbound("status", P, repo)).kind).toBe("reply");
   });
+
+  const BEFORE = new Date(Date.parse(base.start) - 3_600_000);
+
+  it.each([
+    "YES",
+    "yes!",
+    "“YES”",
+    "ok",
+    "Sure.",
+    "yes please",
+    "book it please",
+    "dale",
+    "K7QZ-1",
+  ])("a plain approval (%s) books nothing and gets the exact phrase to send", async (text) => {
+    const d = await decideInbound(text, P, await repoWith(base), BEFORE);
+    expect(d.kind).toBe("reply");
+    expect(d.kind === "reply" && d.text).toMatch(/^Not booked yet\. .* reply YES K7QZ-1\.$/);
+  });
+
+  it("a plain YES goes to the model when there is no open future proposal", async () => {
+    expect(await decideInbound("YES", P, new MemoryRepo(), BEFORE)).toEqual({ kind: "pass" });
+    const after = new Date(Date.parse(base.start) + 1);
+    expect(await decideInbound("YES", P, await repoWith(base), after)).toEqual({ kind: "pass" });
+    const booked = await repoWith({ ...base, status: "booked" });
+    expect(await decideInbound("YES", P, booked, BEFORE)).toEqual({ kind: "pass" });
+  });
+
+  it.each(["“YES K7QZ-1”", '"yes k7qz-1"', "YES K7QZ-1.", "Yes, K7QZ-1"])(
+    "quotes and punctuation around the exact code still book it: %s",
+    async (text) => {
+      expect(await decideInbound(text, P, await repoWith(base))).toEqual({
+        kind: "book",
+        code: "K7QZ",
+        rev: 1,
+      });
+    },
+  );
 
   it("does not treat a non-canonical revision (01) as an exact match", async () => {
     const repo = await repoWith(base);
